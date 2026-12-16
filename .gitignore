@@ -1,6 +1,9 @@
-# data, caches, models and local builds are never committed
+# data, caches and local builds are never committed
 data/
-models/
+# trained weights in models/ are committed; prediction dumps stay out (see models/README.md)
+models/*_preds.pkl
+models/B_cnn_fold*.pkl
+models/wfdb_pred/
 reference/
 tools/
 *.dat
@@ -10,6 +13,7 @@ tools/
 *.qrsc
 *.pred
 *.pt
+!models/*.pt
 *.pkl
 *.npz
 *.npy

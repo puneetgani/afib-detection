@@ -2,7 +2,7 @@
 
 Inter-patient (subject-split) AFib detection from single-lead ECG, using MIT-BIH Arrhythmia (mitdb), MIT-BIH Atrial
 Fibrillation (afdb) and MIT-BIH Noise Stress Test (nstdb) from PhysioNet. All three databases are open access.
-**This repository contains code only**: no PhysioNet signals, annotations, or trained weights.
+**This repository contains code and the trained model weights** (see [`models/README.md`](models/README.md)); no PhysioNet signals or annotations are included.
 
 ## Headline results (held-out test subjects, never used for training, tuning or model selection)
 
@@ -314,7 +314,7 @@ Data directory override: \`--data-dir\` or \`AFIB_DATA_DIR\`. Configuration: \`c
 ## Layout
 \`src/afib_detect/\`: data, qrs, osea, noise, windows, features, metrics, cnn, pipeline, experiment, wfdb_eval, plots, cli.
 \`tests/\`: tests on synthetic signals. \`results/\`: metrics tables (JSON/CSV/MD) and aggregate plots.
-\`data/\`, \`models/\`, \`reference/\`, \`tools/\` are git-ignored.
+\`models/\` holds the trained weights (see \`models/README.md\`). \`data/\`, \`reference/\`, \`tools/\` and the prediction dumps in \`models/\` are git-ignored.
 
 ## License
 MIT (see LICENSE). The optional OSEA/newOseaClassifier component is GPL-2 and is downloaded and built locally only.
