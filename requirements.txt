@@ -1,0 +1,9 @@
+numpy
+scipy
+wfdb>=4
+lightgbm
+scikit-learn
+matplotlib
+pyyaml
+torch
+pytest

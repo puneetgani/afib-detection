@@ -1,0 +1,24 @@
+# data, caches, models and local builds are never committed
+data/
+models/
+reference/
+tools/
+*.dat
+*.hea
+*.atr
+*.qrs
+*.qrsc
+*.pred
+*.pt
+*.pkl
+*.npz
+*.npy
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+*.log
+dl_*.done
+apt.done
+.env
+.env.*

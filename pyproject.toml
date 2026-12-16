@@ -1,0 +1,21 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "afib-detect"
+version = "0.1.0"
+description = "Inter-patient AFib detection on MIT-BIH (mitdb/afdb) with NSTDB noise stress testing and WFDB scoring"
+license = {text = "MIT"}
+requires-python = ">=3.10"
+dependencies = ["numpy", "scipy", "wfdb>=4", "lightgbm", "scikit-learn", "matplotlib", "pyyaml", "torch"]
+
+[project.scripts]
+afib-detect = "afib_detect.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]

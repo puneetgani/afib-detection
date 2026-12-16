@@ -1,0 +1,36 @@
+# AFib detection experiment configuration
+data_dir: data            # PhysioNet mitdb/, afdb/, nstdb/ live here (git-ignored); override with AFIB_DATA_DIR
+results_dir: results
+models_dir: models        # git-ignored
+fs: 128                   # common sampling rate (Hz); lead = first channel (afdb ECG1, mitdb MLII)
+windows_s: [10, 30]       # non-overlapping window lengths to evaluate
+af_threshold: 0.5         # window is AF if >= 50% AFIB; non-AF only if 0% AFIB; else dropped
+context_k: 1              # median of features over +-k neighbouring windows appended as context features
+smooth_k_grid: [0, 1, 2, 3, 5]  # median filter of probabilities over +-k windows, chosen on validation folds
+detectors: [ref, xqrs, osea]
+seed: 42
+test_fraction: 0.2        # fraction of subjects held out as the final test set (stratified AF / non-AF subjects)
+cv_folds: 5
+noise:
+  types: [em, ma, bw]
+  snrs_db: [24, 12, 6, 0]
+lgbm:
+  n_estimators: 400
+  learning_rate: 0.05
+  num_leaves: 31
+  min_child_samples: 40
+  subsample: 0.8
+  subsample_freq: 1
+  colsample_bytree: 0.8
+  reg_lambda: 1.0
+  class_weight: balanced
+cnn:
+  window_s: 10
+  epochs: 6
+  cv_epochs: 4
+  max_train_windows: 20000
+  cv_max_train_windows: 12000
+  threads: 3
+  batch: 128
+  lr: 0.002
+  p_noise: 0.5
