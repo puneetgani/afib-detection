@@ -1,0 +1,318 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  :root {
+    --ink: #191919; --text2: #666666; --line: #e3e3e3;
+    --af: #f47230; --nonaf: #257de0; --afl: #f2a600; --unk: #bdbdbd; --pwave: #6a4ce2;
+    --grid-minor: #fbeaea; --grid-major: #f2c9c9;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: "Source Sans Pro", "Source Sans 3", system-ui, -apple-system, sans-serif;
+         color: var(--ink); font-size: 14px; background: #fff; }
+  .bar { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin: 2px 0 6px; }
+  button, select { font: inherit; border: 1px solid #d0d0d0; background: #fff; border-radius: 6px;
+                   padding: 4px 10px; cursor: pointer; color: var(--ink); }
+  button:hover { border-color: #ff4b4b; color: #ff4b4b; }
+  button.primary { background: #ff4b4b; border-color: #ff4b4b; color: #fff; min-width: 92px; }
+  button.primary:hover { background: #e63e3e; color: #fff; }
+  #clock { font-variant-numeric: tabular-nums; margin-left: 8px; color: var(--text2); }
+  #scrub { width: 100%; margin: 0 0 6px; accent-color: #ff4b4b; }
+  .toggles { font-size: 13px; color: var(--text2); gap: 14px; }
+  .toggles label { display: inline-flex; align-items: center; gap: 4px; cursor: pointer; }
+  .sw { display: inline-block; width: 12px; height: 12px; border-radius: 3px; }
+  #cv { width: 100%; height: 470px; display: block; border: 1px solid var(--line); border-radius: 8px;
+        cursor: grab; touch-action: none; }
+  #cv:active { cursor: grabbing; }
+  #info { margin-top: 8px; display: grid; grid-template-columns: 1fr; gap: 6px; }
+  .head { display: flex; gap: 18px; flex-wrap: wrap; align-items: baseline; }
+  .head b { font-size: 15px; }
+  .pill { padding: 1px 8px; border-radius: 10px; font-size: 12px; border: 1px solid var(--line); }
+  .groups { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 6px 14px; }
+  .grp { border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; }
+  .grp h4 { margin: 0 0 4px; font-size: 12px; color: var(--text2); font-weight: 600; text-transform: uppercase;
+            letter-spacing: .03em; }
+  .kv { display: flex; justify-content: space-between; font-size: 13px; line-height: 1.5; }
+  .kv span:first-child { color: var(--text2); }
+  .kv span:last-child { font-variant-numeric: tabular-nums; }
+  .hint { font-size: 12px; color: var(--text2); }
+</style>
+</head>
+<body>
+<div class="bar">
+  <button id="play" class="primary" title="Space">▶ Play</button>
+  <button id="b30" title="Shift+←">⏮ 30 s</button>
+  <button id="b1" title="←">◀ 1 s</button>
+  <button id="f1" title="→">1 s ▶</button>
+  <button id="f30" title="Shift+→">30 s ⏭</button>
+  <label>Speed
+    <select id="speed">
+      <option value="0.25">0.25×</option><option value="0.5">0.5×</option><option value="1" selected>1× (real time)</option>
+      <option value="2">2×</option><option value="4">4×</option><option value="10">10×</option><option value="30">30×</option>
+    </select>
+  </label>
+  <span id="clock"></span>
+</div>
+<input type="range" id="scrub" min="0" max="1" step="1" value="0" aria-label="Scroll through the loaded ECG">
+<div class="bar toggles">
+  <label><input type="checkbox" id="tR" checked><span class="sw" style="background:var(--nonaf)"></span>R peaks (OSEA, with beat class)</label>
+  <label><input type="checkbox" id="tRef" checked>Reference beat annotations</label>
+  <label><input type="checkbox" id="tRR" checked>RR intervals (ms)</label>
+  <label><input type="checkbox" id="tP" checked><span class="sw" style="background:rgba(106,76,226,.25)"></span>P-wave search region</label>
+  <label><input type="checkbox" id="tQ" checked><span class="sw" style="background:rgba(0,0,0,.12)"></span>QRS region</label>
+  <label><input type="checkbox" id="tW" checked>30-s scored-window boundaries</label>
+</div>
+<canvas id="cv"></canvas>
+<div class="hint">Drag or scroll the trace to move through the signal · Space = play/pause · ←/→ = 1 s · Shift+←/→ = 30 s.
+  Paper grid: 0.2 s × 0.5 mV major, 0.04 s × 0.1 mV minor. Beat letters: N normal, V PVC, Q unclassified (OSEA);
+  bottom letters are the PhysioNet reference annotations.</div>
+<div id="info"></div>
+
+<script>
+const D = __DATA__;
+const FS = D.fs, VLEN = D.view_s * FS;
+const raw = Uint8Array.from(atob(D.sig_b64), c => c.charCodeAt(0));
+const SIG = new Int16Array(raw.buffer);                 // microvolts, starts at absolute sample D.t0
+const N = SIG.length, T0 = D.t0, T1 = D.t0 + N;
+const beats = D.beats, btypes = D.btypes, refS = D.ref_s, refSym = D.ref_sym;
+const cv = document.getElementById("cv"), ctx = cv.getContext("2d");
+const scrub = document.getElementById("scrub"), playBtn = document.getElementById("play");
+const clock = document.getElementById("clock"), info = document.getElementById("info");
+const tog = id => document.getElementById(id).checked;
+const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+const C = { ink: css("--ink"), t2: css("--text2"), af: css("--af"), nonaf: css("--nonaf"), afl: css("--afl"),
+            unk: css("--unk"), gmin: css("--grid-minor"), gmaj: css("--grid-major") };
+const BEAT = { 1: ["N", C.nonaf], 5: ["V", C.af], 13: ["Q", C.t2] };
+
+let vs = Math.max(T0, Math.min(D.view_start, T1 - VLEN));   // view start (absolute sample)
+let playing = false, last = null;
+scrub.min = T0; scrub.max = Math.max(T0, T1 - VLEN); scrub.value = vs;
+
+// fixed amplitude scale for the loaded segment (robust range), so the trace does not jump while playing
+const sorted = Float32Array.from(SIG.filter((_, i) => i % 7 === 0)).sort();
+const q = p => sorted[Math.min(sorted.length - 1, Math.floor(p * sorted.length))] / 1000;
+let yLo = q(0.002), yHi = q(0.998);
+const pad = Math.max(0.15, (yHi - yLo) * 0.18); yLo -= pad; yHi += pad * 1.6;
+
+function hms(sample) {
+  const s = Math.max(0, Math.round(sample / FS));
+  return [Math.floor(s / 3600), Math.floor(s % 3600 / 60), s % 60].map(v => String(v).padStart(2, "0")).join(":");
+}
+const lb = (arr, x) => { let lo = 0, hi = arr.length; while (lo < hi) { const m = (lo + hi) >> 1; if (arr[m] < x) lo = m + 1; else hi = m; } return lo; };
+const rhythmColor = aux => aux === "(AFIB" ? C.af : aux === "(AFL" ? C.afl : C.nonaf;
+
+function draw() {
+  const dpr = window.devicePixelRatio || 1, W = cv.clientWidth, H = cv.clientHeight;
+  if (cv.width !== W * dpr) { cv.width = W * dpr; cv.height = H * dpr; }
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, W, H);
+  const L = 70, R = W - 8;                                  // plot x-extent (left gutter for row labels)
+  const rowRh = [6, 24], rowMd = [28, 46];                  // rhythm band, model band
+  const ecg = [52, 360], tach = [376, 440], axisY = 458;
+  const x = s => L + (s - vs) / VLEN * (R - L);
+  const ye = mv => ecg[1] - (mv - yLo) / (yHi - yLo) * (ecg[1] - ecg[0]);
+  const a = vs, b = vs + VLEN;
+
+  // --- ECG paper grid
+  const pxPerS = (R - L) / D.view_s, pxPerMv = (ecg[1] - ecg[0]) / (yHi - yLo);
+  ctx.lineWidth = 1;
+  const gridX = (step, col) => {
+    ctx.strokeStyle = col; ctx.beginPath();
+    for (let t = Math.ceil(a / FS / step) * step; t * FS <= b; t += step) { const X = Math.round(x(t * FS)) + .5; ctx.moveTo(X, ecg[0]); ctx.lineTo(X, ecg[1]); }
+    ctx.stroke();
+  };
+  const gridY = (step, col) => {
+    ctx.strokeStyle = col; ctx.beginPath();
+    for (let v = Math.ceil(yLo / step) * step; v <= yHi; v += step) { const Y = Math.round(ye(v)) + .5; ctx.moveTo(L, Y); ctx.lineTo(R, Y); }
+    ctx.stroke();
+  };
+  if (pxPerS * 0.04 >= 3) gridX(0.04, C.gmin);
+  if (pxPerMv * 0.1 >= 3) gridY(0.1, C.gmin);
+  gridX(0.2, C.gmaj); gridY(0.5, C.gmaj);
+
+  // --- per-beat analysis regions (exactly the ones the features use)
+  const bi0 = lb(beats, a - 0.3 * FS), bi1 = lb(beats, b + 0.3 * FS);
+  if (tog("tP")) {
+    ctx.fillStyle = "rgba(106,76,226,0.13)";
+    for (let i = bi0; i < bi1; i++) { const s = beats[i]; ctx.fillRect(x(s - 0.25 * FS), ecg[0], x(s - 0.08 * FS) - x(s - 0.25 * FS), ecg[1] - ecg[0]); }
+  }
+  if (tog("tQ")) {
+    ctx.fillStyle = "rgba(0,0,0,0.07)";
+    for (let i = bi0; i < bi1; i++) { const s = beats[i]; ctx.fillRect(x(s - 0.06 * FS), ecg[0], x(s + 0.06 * FS) - x(s - 0.06 * FS), ecg[1] - ecg[0]); }
+  }
+
+  // --- scored windows: model band + boundaries
+  for (const w of D.windows) {
+    const wa = w.s, wb = w.s + w.len;
+    if (wb < a || wa > b) continue;
+    const xa = Math.max(L, x(wa)), xb = Math.min(R, x(wb));
+    ctx.fillStyle = w.pred ? C.af : C.nonaf;
+    ctx.globalAlpha = w.keep ? 1 : 0.45;
+    ctx.fillRect(xa + 1, rowMd[0], xb - xa - 2, rowMd[1] - rowMd[0]);
+    ctx.globalAlpha = 1;
+    ctx.fillStyle = "#fff"; ctx.font = "600 11px system-ui, sans-serif"; ctx.textBaseline = "middle";
+    const lab = `#${w.i} · ${w.pred ? "AF" : "non-AF"} · P=${w.p.toFixed(2)}${w.out === "FP" || w.out === "FN" ? " · " + w.out : ""}${w.keep ? "" : " · not scored"}`;
+    if (xb - xa > ctx.measureText(lab).width + 10) ctx.fillText(lab, xa + 6, (rowMd[0] + rowMd[1]) / 2);
+    if (tog("tW")) {
+      ctx.strokeStyle = C.t2; ctx.setLineDash([4, 4]);
+      for (const s of [wa, wb]) if (s >= a && s <= b) { const X = Math.round(x(s)) + .5; ctx.beginPath(); ctx.moveTo(X, rowMd[0]); ctx.lineTo(X, tach[1]); ctx.stroke(); }
+      ctx.setLineDash([]);
+    }
+  }
+  // --- reference rhythm band
+  for (let k = 0; k < D.rhythm.length; k++) {
+    const r = D.rhythm[k], ra = r.s, rb = k + 1 < D.rhythm.length ? D.rhythm[k + 1].s : T1;
+    if (rb < a || ra > b) continue;
+    const xa = Math.max(L, x(ra)), xb = Math.min(R, x(rb));
+    ctx.fillStyle = rhythmColor(r.aux);
+    ctx.fillRect(xa, rowRh[0], xb - xa, rowRh[1] - rowRh[0]);
+    ctx.fillStyle = "#fff"; ctx.font = "600 11px system-ui, sans-serif"; ctx.textBaseline = "middle";
+    if (xb - xa > ctx.measureText(r.name).width + 10) ctx.fillText(r.name, xa + 6, (rowRh[0] + rowRh[1]) / 2);
+  }
+  if (D.rhythm.length && D.rhythm[0].s > a) {         // unlabelled lead-in
+    ctx.fillStyle = C.unk; ctx.fillRect(L, rowRh[0], Math.min(R, x(D.rhythm[0].s)) - L, rowRh[1] - rowRh[0]);
+  }
+
+  // --- ECG trace
+  ctx.save(); ctx.beginPath(); ctx.rect(L, ecg[0], R - L, ecg[1] - ecg[0]); ctx.clip();
+  ctx.strokeStyle = C.ink; ctx.lineWidth = 1.3; ctx.lineJoin = "round"; ctx.beginPath();
+  const i0 = Math.max(0, Math.floor(a - T0) - 1), i1 = Math.min(N - 1, Math.ceil(b - T0) + 1);
+  for (let i = i0; i <= i1; i++) { const X = x(T0 + i), Y = ye(SIG[i] / 1000); i === i0 ? ctx.moveTo(X, Y) : ctx.lineTo(X, Y); }
+  ctx.stroke(); ctx.restore();
+
+  // --- R peaks (detector) with beat class, RR labels
+  ctx.font = "600 11px system-ui, sans-serif"; ctx.textAlign = "center"; ctx.textBaseline = "alphabetic";
+  const prevX = [-1e9, -1e9];
+  for (let i = bi0; i < bi1; i++) {
+    const s = beats[i]; if (s < a || s > b) continue;
+    const X = x(s), v = (s - T0 >= 0 && s - T0 < N) ? SIG[s - T0] / 1000 : 0, Y = ye(v);
+    const [ch, col] = BEAT[btypes[i]] || ["?", C.t2];
+    if (tog("tR")) {
+      ctx.fillStyle = col; ctx.strokeStyle = "#fff"; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.arc(X, Y, 4.5, 0, 2 * Math.PI); ctx.stroke(); ctx.fill();
+      ctx.fillText(ch, X, Math.max(ecg[0] + 38, Y - 9));
+    }
+    if (tog("tRR") && i > 0) {
+      // two staggered rows (by beat parity) so every RR value fits even at 30 s
+      const rr = (s - beats[i - 1]) / FS * 1000, xp = x(beats[i - 1]), xm = (xp + X) / 2, row = i % 2;
+      ctx.font = "10px system-ui, sans-serif";
+      if (xm - prevX[row] > ctx.measureText("0000").width + 4) {
+        const yy = ecg[0] + 10 + row * 13;
+        ctx.fillStyle = C.t2; ctx.fillText(Math.round(rr), xm, yy); prevX[row] = xm;
+        ctx.strokeStyle = "#d4d4d4"; ctx.lineWidth = 1; ctx.beginPath();
+        ctx.moveTo(xp + 2, yy + 3.5); ctx.lineTo(X - 2, yy + 3.5); ctx.stroke();
+      }
+      ctx.font = "600 11px system-ui, sans-serif";
+    }
+  }
+  // --- reference beat annotations (bottom of the ECG area)
+  if (tog("tRef")) {
+    ctx.font = "11px system-ui, sans-serif"; ctx.fillStyle = C.t2;
+    for (let i = lb(refS, a); i < refS.length && refS[i] <= b; i++) {
+      const X = x(refS[i]);
+      ctx.fillRect(X - 0.5, ecg[1] - 12, 1, 5); ctx.fillText(refSym[i], X, ecg[1] - 14);
+    }
+  }
+
+  // --- RR tachogram
+  ctx.strokeStyle = "#ececec"; ctx.lineWidth = 1; ctx.beginPath();
+  for (const v of [D.rr_lo, (D.rr_lo + D.rr_hi) / 2, D.rr_hi]) {
+    const Y = Math.round(tach[1] - (v - D.rr_lo) / (D.rr_hi - D.rr_lo) * (tach[1] - tach[0])) + .5;
+    ctx.moveTo(L, Y); ctx.lineTo(R, Y);
+  }
+  ctx.stroke();
+  const yt = v => tach[1] - (Math.min(D.rr_hi, Math.max(D.rr_lo, v)) - D.rr_lo) / (D.rr_hi - D.rr_lo) * (tach[1] - tach[0]);
+  ctx.strokeStyle = C.ink; ctx.lineWidth = 1.5; ctx.beginPath(); let started = false;
+  for (let i = Math.max(1, bi0); i < bi1; i++) {
+    const X = x(beats[i]), Y = yt((beats[i] - beats[i - 1]) / FS);
+    started ? ctx.lineTo(X, Y) : (ctx.moveTo(X, Y), started = true);
+  }
+  ctx.stroke();
+  for (let i = Math.max(1, bi0); i < bi1; i++) {
+    const X = x(beats[i]), Y = yt((beats[i] - beats[i - 1]) / FS);
+    ctx.fillStyle = (BEAT[btypes[i]] || ["", C.t2])[1]; ctx.beginPath(); ctx.arc(X, Y, 3, 0, 2 * Math.PI); ctx.fill();
+  }
+
+  // --- gutter labels and axes
+  ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, L - 2, H);
+  ctx.fillStyle = C.t2; ctx.font = "11px system-ui, sans-serif"; ctx.textAlign = "right"; ctx.textBaseline = "middle";
+  ctx.fillText("Reference", L - 6, (rowRh[0] + rowRh[1]) / 2);
+  ctx.fillText("Model", L - 6, (rowMd[0] + rowMd[1]) / 2);
+  for (let v = Math.ceil(yLo / 0.5) * 0.5; v <= yHi; v += 0.5) ctx.fillText(v.toFixed(1), L - 6, ye(v));
+  ctx.save(); ctx.translate(12, (ecg[0] + ecg[1]) / 2); ctx.rotate(-Math.PI / 2); ctx.textAlign = "center";
+  ctx.fillText("ECG (mV)", 0, 0); ctx.restore();
+  ctx.fillText(D.rr_hi.toFixed(1) + " s", L - 6, tach[0]); ctx.fillText(D.rr_lo.toFixed(1) + " s", L - 6, tach[1]);
+  ctx.save(); ctx.translate(12, (tach[0] + tach[1]) / 2); ctx.rotate(-Math.PI / 2); ctx.textAlign = "center";
+  ctx.fillText("RR", 0, 0); ctx.restore();
+  ctx.textAlign = "center"; ctx.textBaseline = "alphabetic";
+  for (let t = Math.ceil(a / FS); t * FS <= b; t += 1) {
+    const X = x(t * FS); ctx.fillStyle = "#cfcfcf"; ctx.fillRect(X - .5, tach[1] + 2, 1, t % 5 ? 3 : 6);
+    if (t % 5 === 0) { ctx.fillStyle = C.t2; ctx.fillText(hms(t * FS), X, axisY + 8); }
+  }
+  ctx.textAlign = "start";
+  clock.textContent = `${hms(a)} – ${hms(b)}  (loaded ${hms(T0)} – ${hms(T1)})`;
+}
+
+const FMT = v => v === null || v === undefined || Number.isNaN(v) ? "–" : Math.abs(v) >= 100 ? v.toFixed(0) : Math.abs(v) >= 1 ? v.toFixed(2) : v.toFixed(3);
+let lastInfo = -2;
+function updateInfo() {
+  const c = vs + VLEN / 2;
+  const w = D.windows.find(w => c >= w.s && c < w.s + w.len);
+  const id = w ? w.i : -1;
+  if (id === lastInfo) return; lastInfo = id;
+  if (!w) { info.innerHTML = '<div class="hint">No scored window under the centre of the view.</div>'; return; }
+  const ref = !w.keep ? `not scored (AF fraction ${w.frac.toFixed(2)})` : w.y ? "AF" : "Non-AF";
+  const outc = w.out === "TP" || w.out === "TN" ? "correct" : w.out;
+  let html = `<div class="head"><b>Window #${w.i} · ${hms(w.s)} – ${hms(w.s + w.len)}</b>
+     <span>Reference: <span class="pill">${ref}</span></span>
+     <span>Model: <span class="pill" style="border-color:${w.pred ? C.af : C.nonaf}">${w.pred ? "AF" : "Non-AF"}</span>
+     P(AF) ${w.p.toFixed(3)} (raw ${w.praw.toFixed(3)}, threshold ${D.thr.toFixed(2)})</span>
+     <span class="pill">${outc}</span></div><div class="groups">`;
+  for (const [g, names] of D.groups) {
+    html += `<div class="grp"><h4>${g}</h4>`;
+    for (const n of names) html += `<div class="kv" title="${D.desc[n] || ""}"><span>${D.label[n] || n}</span><span>${FMT(w.f[n])}</span></div>`;
+    html += "</div>";
+  }
+  info.innerHTML = html + '</div><div class="hint">Features of the scored 30-s window under the centre of the view (hover a name for its definition).</div>';
+}
+
+function setVs(v) {
+  vs = Math.max(T0, Math.min(T1 - VLEN, v));
+  scrub.value = vs; draw(); updateInfo();
+  if (vs >= T1 - VLEN && playing) toggle();
+}
+function frame(ts) {
+  if (!playing) return;
+  if (last !== null) setVs(vs + (ts - last) / 1000 * FS * parseFloat(document.getElementById("speed").value));
+  last = ts; requestAnimationFrame(frame);
+}
+function toggle() {
+  playing = !playing; last = null;
+  if (playing && vs >= T1 - VLEN) vs = T0;
+  playBtn.textContent = playing ? "⏸ Pause" : "▶ Play";
+  if (playing) requestAnimationFrame(frame);
+}
+playBtn.onclick = toggle;
+document.getElementById("b30").onclick = () => setVs(vs - 30 * FS);
+document.getElementById("b1").onclick = () => setVs(vs - FS);
+document.getElementById("f1").onclick = () => setVs(vs + FS);
+document.getElementById("f30").onclick = () => setVs(vs + 30 * FS);
+scrub.oninput = () => setVs(parseFloat(scrub.value));
+document.querySelectorAll(".toggles input").forEach(el => el.onchange = draw);
+let drag = null;
+cv.addEventListener("pointerdown", e => { drag = { x: e.clientX, vs }; cv.setPointerCapture(e.pointerId); });
+cv.addEventListener("pointermove", e => { if (drag) setVs(drag.vs - (e.clientX - drag.x) / cv.clientWidth * VLEN * 1.07); });
+cv.addEventListener("pointerup", () => drag = null);
+cv.addEventListener("wheel", e => { e.preventDefault(); setVs(vs + (Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY) / cv.clientWidth * VLEN * 0.5); }, { passive: false });
+document.addEventListener("keydown", e => {
+  if (e.target.tagName === "SELECT") return;
+  if (e.code === "Space") { e.preventDefault(); toggle(); }
+  else if (e.code === "ArrowRight") { e.preventDefault(); setVs(vs + (e.shiftKey ? 30 : 1) * FS); }
+  else if (e.code === "ArrowLeft") { e.preventDefault(); setVs(vs - (e.shiftKey ? 30 : 1) * FS); }
+});
+new ResizeObserver(draw).observe(cv);
+setVs(vs);
+</script>
+</body>
+</html>
