@@ -33,8 +33,10 @@ def _jsonable(o):
         return {str(k): _jsonable(v) for k, v in o.items()}
     if isinstance(o, (list, tuple)):
         return [_jsonable(v) for v in o]
-    if isinstance(o, (np.floating, np.integer)):
-        return o.item()
+    if isinstance(o, np.ndarray):
+        return [_jsonable(v) for v in o.tolist()]
+    if isinstance(o, (np.floating, np.integer, np.bool_)):
+        o = o.item()
     if isinstance(o, float) and not np.isfinite(o):
         return None
     return o
