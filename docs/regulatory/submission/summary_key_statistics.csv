@@ -1,0 +1,39 @@
+Database,Statistic,Status,Gross (%),CI95 low (%),CI95 high (%),Average (%)
+MIT-BIH,QRS sensitivity,evaluated,99.4653,99.1143,99.7476,99.4920
+MIT-BIH,QRS positive predictivity,evaluated,99.8673,99.7398,99.9629,99.8611
+MIT-BIH,VEB sensitivity,evaluated,93.5085,88.1935,97.0520,83.4564
+MIT-BIH,VEB positive predictivity,evaluated,83.2127,67.6226,94.8268,58.8073
+MIT-BIH,VEB false positive rate,evaluated,1.4343,0.4150,3.0034,1.3343
+MIT-BIH,SVEB sensitivity,information only,35.4516,23.1401,62.8574,56.1047
+MIT-BIH,SVEB positive predictivity,information only,45.0941,24.7604,62.3435,37.4570
+MIT-BIH,SVEB false positive rate,information only,1.3298,0.7899,1.9695,1.3710
+MIT-BIH,AF episode sensitivity,evaluated,97.8261,89.0859,100.0000,96.8254
+MIT-BIH,AF episode positive predictivity,evaluated,81.8182,50.0000,100.0000,77.7778
+MIT-BIH,AF duration sensitivity,evaluated,99.8249,99.3952,100.0000,99.8458
+MIT-BIH,AF duration positive predictivity,evaluated,83.2253,61.3600,95.7722,63.3933
+MIT-BIH,VE couplet sensitivity,evaluated,66.8210,n/c,n/c,77.9442
+MIT-BIH,VE couplet positive predictivity,evaluated,72.4832,n/c,n/c,45.9105
+MIT-BIH,VE short-run sensitivity,evaluated,63.4615,n/c,n/c,67.3593
+MIT-BIH,VE short-run positive predictivity,evaluated,34.0909,n/c,n/c,50.5722
+MIT-BIH,VE long-run sensitivity,evaluated,84.6154,n/c,n/c,86.1111
+MIT-BIH,VE long-run positive predictivity,evaluated,62.8571,n/c,n/c,47.5000
+MIT-BIH,% beats missed during shutdown,evaluated,0.0000,0.0000,0.0000,0.0000
+NST,QRS sensitivity,evaluated,93.3277,87.8479,97.9686,93.3304
+NST,QRS positive predictivity,evaluated,85.3939,77.0416,93.2946,86.4487
+NST,VEB sensitivity,evaluated,85.8532,72.2359,94.7436,54.9679
+NST,VEB positive predictivity,evaluated,36.9131,16.8960,60.2525,38.8903
+NST,VEB false positive rate,evaluated,15.5537,7.9665,23.2325,14.3360
+NST,SVEB sensitivity,information only,62.2093,44.6719,81.7849,62.2093
+NST,SVEB positive predictivity,information only,43.5550,21.8938,62.0915,29.8287
+NST,SVEB false positive rate,information only,1.8106,1.0850,2.5538,1.7042
+NST,AF episode sensitivity,evaluated,-,-,-,-
+NST,AF episode positive predictivity,evaluated,-,-,-,-
+NST,AF duration sensitivity,evaluated,-,-,-,-
+NST,AF duration positive predictivity,evaluated,-,-,-,-
+NST,VE couplet sensitivity,evaluated,-,n/c,n/c,-
+NST,VE couplet positive predictivity,evaluated,0.0000,n/c,n/c,0.0000
+NST,VE short-run sensitivity,evaluated,-,n/c,n/c,-
+NST,VE short-run positive predictivity,evaluated,0.0000,n/c,n/c,0.0000
+NST,VE long-run sensitivity,evaluated,-,n/c,n/c,-
+NST,VE long-run positive predictivity,evaluated,0.0000,n/c,n/c,0.0000
+NST,% beats missed during shutdown,evaluated,0.0000,0.0000,0.0000,0.0000

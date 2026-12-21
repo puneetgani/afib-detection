@@ -43,15 +43,68 @@ NST_RECORDS = [f"{b}e{s}" for b in ("118", "119") for s in ("24", "18", "12", "0
 REF_AF_RHYTHMS = ("(AFIB", "(AFL")   # 2.1: AF = atrial fibrillation or atrial flutter
 
 
-def ec57_records(root: Path, include_paced: bool = False) -> list[tuple[str, str]]:
+def ec57_records(root: Path, include_paced: bool = False, include_aha: bool = False) -> list[tuple[str, str]]:
     """The complete EC57 AF test (3.2.5): 44 non-paced MIT-BIH records + 12 NST records.
 
     include_paced adds MIT-BIH 102/104/107/217: the device has no pace-artifact hardware, so 3.1.2 requires
     these to be reported record by record, but they are always excluded from aggregate statistics.
+
+    include_aha appends the AHA DB records found under root / "ahadb" (aha_records(); with include_paced also
+    AHA 2202 / 8205). The AHA DB is required by 3.2.1-3.2.3 (QRS, heart rate, VEB) but not by 3.2.5 (AF), and
+    it is licensed (ECRI), so it is off by default and silently contributes nothing when absent.
     """
     mit = [r for r in D.list_records("mitdb", root) if include_paced or r not in D.MITDB_PACED]
     nst = [r for r in D.list_records("nstdb", root) if r in NST_RECORDS]
-    return [("mitdb", r) for r in mit] + [("nstdb", r) for r in nst]
+    out = [("mitdb", r) for r in mit] + [("nstdb", r) for r in nst]
+    if include_aha:
+        out += [(AHA_DB, r) for r in aha_records(root, include_paced=include_paced)]
+    return out
+
+
+# ----------------------------------------------------------------------------- AHA DB (3.2.1-3.2.3, Table A.1)
+# The AHA Database for Evaluation of Ventricular Arrhythmia Detectors (ECRI; not distributed with PhysioNet).
+# Records are expected as WFDB records (header + signal + reference annotator 'atr', e.g. converted from the
+# ECRI distribution with the WFDB program a2m) in root / "ahadb", named by the 35-min record IDs of Table A.1.
+#
+# Learning period and record length (3.1.1, A.3.1): the 35-min version is used. As for MIT-BIH, the first 5 min
+# (LEARNING_S) are a learning period and the remaining 30 min are the test period, so score_record() /
+# score_record_classes() apply unchanged. If the 3-hour version is used (record IDs with second digit "0", e.g.
+# 1001 instead of 1201), only its final 35 min may be presented to the device (A.3.1, Table A.1 note): trim each
+# record to its last 35 min and name it with the 35-min ID before placing it here.
+#
+# The AHA DB has no atrial fibrillation / flutter rhythm annotations relevant to AF scoring: on AHA records the AF
+# comparison (4.5) has no reference episodes, and any device AF there is a false AF episode. AHA results are for
+# Table 1 (QRS, VEB, heart rate, shutdown, ventricular runs; VF where claimed, 3.2.4) and are reported as their
+# own group, never pooled with MIT-BIH / NST.
+AHA_DB = "ahadb"
+AHA_PACED = ("2202", "8205")                                   # 3.1.2: paced records, always excluded
+AHA_RECORDS: tuple[str, ...] = tuple(
+    [str(r) for r in range(1201, 1211)]
+    + ["2201"] + [str(r) for r in range(2203, 2211)]
+    + [str(r) for s in (3, 4, 5, 6, 7) for r in range(s * 1000 + 201, s * 1000 + 211)]
+    + [str(r) for r in range(8201, 8205)] + [str(r) for r in range(8206, 8211)]
+)                                                               # Table A.1: the 78 AHA records of a complete test
+AHA_RECORD_S = 35 * 60                                          # 35-min version (A.3.1)
+
+
+def aha_records(root: Path, include_paced: bool = False) -> list[str]:
+    """AHA DB records (Table A.1) present as WFDB records in root / "ahadb", in Table A.1 order.
+
+    A record is present when its header file <rec>.hea exists. Returns [] when the directory does not exist
+    (the database is licensed and usually absent). include_paced adds 2202 / 8205 (report record by record only;
+    they are excluded from all aggregate statistics, 3.1.2).
+    """
+    d = Path(root) / AHA_DB
+    if not d.is_dir():
+        return []
+    wanted = AHA_RECORDS + (AHA_PACED if include_paced else ())
+    return [r for r in wanted if (d / f"{r}.hea").is_file()]
+
+
+def aha_missing(root: Path) -> list[str]:
+    """Table A.1 AHA records (the 78 of a complete test) not found in root / "ahadb"."""
+    have = set(aha_records(root))
+    return [r for r in AHA_RECORDS if r not in have]
 
 
 def source_subject(db: str, rec: str) -> str:

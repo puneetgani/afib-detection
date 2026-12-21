@@ -1,0 +1,18 @@
+{
+ "generated": "2026-12-17T17:31:29",
+ "version": "v2",
+ "status": "not_run",
+ "reason": "missing WFDB programs: bxb, rxr, epicmp",
+ "tools": {
+  "bxb": null,
+  "rxr": null,
+  "epicmp": null,
+  "mxm": null,
+  "sumstats": null
+ },
+ "commands": {
+  "bxb": "bxb -r REC -a atr ec57 -f 5:0 -L bxb.out sd.out",
+  "rxr": "rxr -r REC -a atr ec57 -f 5:0 -L vruns.out sruns.out",
+  "epicmp": "epicmp -r REC -a atr ec57 -A af.out"
+ }
+}

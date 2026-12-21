@@ -24,7 +24,7 @@ MITDB_SAME_SUBJECT = {"202": "201"}
 MITDB_PACED = {"102", "104", "107", "217"}
 BEAT_SYMBOLS = set("NLRBAaJSVrFejnE/fQ?")
 # databases whose .atr file carries the reference beat labels (afdb's .atr has rhythm only)
-ATR_BEAT_DBS = {"mitdb", "nstdb", "ltafdb", "svdb", "incartdb"}
+ATR_BEAT_DBS = {"mitdb", "nstdb", "ltafdb", "svdb", "incartdb", "ltdb"}
 # signal used per database (default: the first). INCART is 12-lead: lead II is the closest to MIT-BIH's MLII.
 LEAD_INDEX = {"incartdb": 1}
 

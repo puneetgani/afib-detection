@@ -279,6 +279,19 @@ def beat_template_figure(sig, res, i):
 
 
 # ----------------------------------------------------------------------------- page
+MODES = ["Development models", "EC57 regulatory evaluation"]
+with st.sidebar:
+    mode = st.radio("Mode", MODES, key="mode",
+                    help="Development models: the original inter-patient experiments (MIT-BIH used in training). "
+                         "EC57: the frozen regulatory-track devices (v1, v2), tested on MIT-BIH / NST only.")
+if mode == MODES[1]:
+    import app_ec57  # noqa: E402
+    if not (data_root() / "mitdb" / "RECORDS").exists():
+        st.error("Missing PhysioNet `mitdb` / `nstdb` in data/. See README → Streamlit app.")
+        st.stop()
+    app_ec57.render()
+    st.stop()
+
 st.title("Atrial fibrillation detection: patient viewer")
 miss = missing_requirements()
 if miss:
