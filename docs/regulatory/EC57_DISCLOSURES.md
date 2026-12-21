@@ -34,7 +34,14 @@ third party to reproduce it. This document covers each disclosure the standard a
 | Version | Report | Model description | Status |
 |---|---|---|---|
 | v1 | `EC57_REPORT.md` | AF detector; every beat output as N | Superseded; kept as the record |
-| v2 | `EC57_REPORT_v2.md` | Adds an N / S / V beat classifier. Its classes feed the AF model and are output per beat. | Current |
+| v2 | `EC57_REPORT_v2.md` | Adds an N / S / V beat classifier. Its classes feed the AF model and are output per beat. | Superseded; kept as the record (package in git commit 7658de1) |
+| v3 | `submission/EC57_Algorithm_Test_Report.pdf` | Beat classifier v3 (V / S / F / Q one-vs-rest, noise augmentation; F and Q disabled) and AF on / off hysteresis. | Current |
+
+**v3 was designed after the v1 and v2 EC57 results were seen.** Its beat classifier and AF hysteresis were
+developed, tuned and selected by nested cross-validation on training data only (afdb + ltafdb for the AF model;
+svdb + incartdb + ltafdb + ltdb for the beat classifier). The v3 identification is in
+`results/ec57/model_v3.json` and `results/beatclass_v3/model.json`; the PDF report (section 2) lists every
+hash. The v2 description below is kept for the record.
 
 **v2 was designed after the v1 EC57 results were seen.** Its changes are:
 
@@ -148,18 +155,26 @@ EC57 4.3.2 (beat-by-beat) and 4.5 (AF episode and duration). Its logic is covere
 match window, the pairing rule, the learning-period boundary rule, VF exclusion, episode overlap, duration,
 learning-period clipping and the aggregates.
 
-The WFDB C programs `bxb` and `epicmp` were not run for this report. Because the annotation files are in WFDB
-format, a third party can check the results with, for example:
+The v1 and v2 reports were made without the WFDB C programs. For v3 the same device annotation files were
+re-scored with WFDB 10.7.0 `bxb`, `rxr` and `epicmp` (`scripts/wfdb_crosscheck.py`, report in
+`WFDB_CROSSCHECK.md`): 0 differences in 3660 statistics on all 60 test records. Per record, in a directory
+holding `REC.hea`, `REC.atr` and `REC.ec57`:
 
 ```
-bxb -r 100 -a atr ec57 -f 5:0 -L bxb.txt sd.txt
-epicmp -r 100 -a atr ec57 -A af.txt
+bxb -r REC -a atr ec57 -L bxb.out sd.out
+rxr -r REC -a atr ec57 -L vruns.out sruns.out
+epicmp -r REC -a atr ec57 -l -A af.out
 ```
+
+The cross-check led to two corrections in `ec57.py` (v3 results onward): escape beats (e, j, n) are class S,
+as EC57 4.2 and bxb have them, and the run comparison is a line-by-line port of `rxr.c`. Inside an AF or AFL
+segment rxr counts every N-class beat as an SVEB, so a V beat splits an AF segment into several SVE runs.
 
 Implementation choices that differ from or go beyond the standard's text:
 
-* **Reference AF** is atrial fibrillation **or** atrial flutter (EC57 2.1). Reference `(AFIB` and `(AFL`
-  segments both count. AFIB-only results are also reported, as a supplement.
+* **Reference AF (v3)** is `(AFIB` only, as the reference program epicmp scores it by default: reference flutter
+  is not AF, and device AF during flutter counts against +P. Results with AF **or** flutter as reference
+  (EC57 2.1) are reported as a supplement (`af_afl`). For v1 and v2 the primary definition was AF or flutter.
 * **Episodes** are clipped to the test period. An episode that starts during the learning period counts only
   for its scored part.
 * **Time to detection** is the time from a detected reference episode's onset to the first device-AF sample

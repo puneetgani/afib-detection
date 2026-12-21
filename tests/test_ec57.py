@@ -140,7 +140,8 @@ def test_aggregates_gross_vs_average():
 
 # ============================================================================ beat classes (4.2, 4.3, A.3.5.2)
 def test_aami_mapping():
-    assert "".join(E.aami_class(c) for c in "NLRBejn") == "N" * 7
+    assert "".join(E.aami_class(c) for c in "NLRB") == "N" * 4
+    assert "".join(E.aami_class(c) for c in "aAJSejn") == "S" * 7   # EC57 4.2 / WFDB bxb: escapes are S
     assert "".join(E.aami_class(c) for c in "AaJS") == "SSSS"
     assert "".join(E.aami_class(c) for c in "VEr") == "VVV"
     assert E.aami_class("F") == "F"
@@ -353,3 +354,41 @@ def test_class_annotation_roundtrip(tmp_path):
     assert np.array_equal(E.rhythm_mask(rs, ra, n, ("(AFIB",)), m)
     tb2, _, _ = E.read_test_annotations(str(tmp_path / "rec"))   # the original reader still works
     assert np.array_equal(tb2, b)
+
+
+# ----------------------------------------------------------------------------- rxr port (4.4)
+def _stream(items):
+    """[(time, sym) or (time, '+', aux)] -> rxr annotation stream."""
+    return [E._RxrAnn(t, c, 0, x[0] if x else "") for t, c, *x in items]
+
+
+def test_rxr_port_identical_files_give_diagonal_matrices():
+    fs, st = 360.0, 0
+    ref = _stream([(1000, "N"), (1300, "V"), (1600, "V"), (1900, "N"), (2200, "A"), (2500, "N"),
+                   (2800, "V"), (3100, "V"), (3400, "V"), (3700, "N")])
+    out = E.rxr_compare_all(ref, list(ref), fs, st)
+    v, s = out["V"], out["S"]
+    assert v["S"][2, 2] == 1 and v["S"][3, 3] == 1 and v["S"].sum() == 2
+    assert (v["P"] == v["S"]).all()
+    assert s["S"][1, 1] == 1 and s["S"].sum() == 1
+    assert v["couplet_se"] == 1.0 and v["short_ppv"] == 1.0
+
+
+def test_rxr_port_af_beats_are_sveb_and_a_pvc_splits_the_run():
+    """Inside (AFIB, N beats count as S; the AF onset is a > 5 run; a PVC ends it and the next S starts a run."""
+    fs, st = 360.0, 0
+    ref = _stream([(500, "N"), (900, "+", "(AFIB"), (1000, "N"), (1300, "N"), (1600, "V"), (1900, "N"),
+                   (2200, "N"), (2500, "N"), (2600, "+", "(N"), (2800, "N"), (3100, "N")])
+    tst = _stream([(500, "N"), (1000, "N"), (1300, "N"), (1600, "V"), (1900, "N"), (2200, "N"), (2500, "N"),
+                   (2800, "N"), (3100, "N")])           # device: no AF, no SVEB
+    s = E.rxr_compare_all(ref, tst, fs, st)["S"]
+    # reference SVE runs: AF onset run (length 6) ended by the PVC, then 3 AF beats (length 3) ended by N after (N
+    assert s["S"][6, 0] == 1 and s["S"][3, 0] == 1 and s["S"].sum() == 2
+    assert s["P"].sum() == 0 and s["LFN"] == 1 and s["SFN"] == 1
+
+
+def test_rxr_port_afl_counts_as_af_like_rxr():
+    fs, st = 360.0, 0
+    ref = _stream([(500, "N"), (900, "+", "(AFL"), (1000, "N"), (1300, "N"), (1600, "+", "(N"), (1900, "N")])
+    s = E.rxr_compare_all(ref, list(ref), fs, st)["S"]
+    assert s["S"][6, 6] == 1 and s["S"].sum() == 1

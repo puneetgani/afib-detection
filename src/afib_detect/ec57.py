@@ -40,7 +40,11 @@ from . import data as D
 LEARNING_S = 300.0           # 3.1.1
 MATCH_S = 0.150              # 4.3.1
 NST_RECORDS = [f"{b}e{s}" for b in ("118", "119") for s in ("24", "18", "12", "06", "00", "_6")]
-REF_AF_RHYTHMS = ("(AFIB", "(AFL")   # 2.1: AF = atrial fibrillation or atrial flutter
+REF_AF_RHYTHMS = ("(AFIB", "(AFL")   # 2.1: AF = atrial fibrillation or atrial flutter (supplementary "af_afl")
+# Primary AF comparison (4.5) as the reference program epicmp scores it (WFDB 10.7 app/epicmp.c, default, i.e.
+# EC38:2007 behaviour without -x): reference AF episodes are (AFIB segments only; reference atrial flutter is not
+# AF, so device AF during flutter counts against +P. Verified against epicmp (scripts/wfdb_crosscheck.py).
+EPICMP_AF_RHYTHMS = ("(AFIB",)
 
 
 def ec57_records(root: Path, include_paced: bool = False, include_aha: bool = False) -> list[tuple[str, str]]:
@@ -189,15 +193,18 @@ def _in_any(x: np.ndarray, segs: list[tuple[int, int]]) -> np.ndarray:
 # ----------------------------------------------------------------------------- 4.2 AAMI beat classes
 # MIT-BIH / WFDB beat symbol -> AAMI class (4.2), following the usual EC57 / AAMI convention (as used by WFDB bxb
 # and the AAMI-class literature):
-#   N  normal and bundle-branch-block beats, and atrial / nodal / supraventricular ESCAPE beats:  N L R B e j n
-#   S  supraventricular ectopic (premature) beats: aberrated APC, APC, nodal premature, SVPB:      a A J S
+#   N  normal and bundle-branch-block beats:                                                        N L R B
+#   S  supraventricular ectopic beats, premature AND escape: aberrated APC, APC, nodal premature,
+#      SVPB, atrial escape, nodal (junctional) escape, supraventricular escape:                       a A J S e j n
 #   V  ventricular premature, R-on-T premature, ventricular escape:                                 V r E
 #   F  fusion of ventricular and normal:                                                            F
 #   Q  paced, fusion of paced and normal, unclassifiable:                                           / f Q ?
-# Note: the 4.2 text lists atrial / nodal escape beats under S; the convention (and WFDB bxb) keeps e / j / n in N.
+# EC57 4.2 lists atrial / nodal escape beats under S, and the reference program WFDB bxb (10.7, app/bxb.c amap(),
+# SVEB reporting) maps AESC / NESC / SVESC to S. Verified against bxb -L on MIT-BIH (scripts/wfdb_crosscheck.py).
+# (The beat-classifier training labels in beatclass*.py follow the de Chazal convention, e / j / n in N.)
 AAMI_CLASS: dict[str, str] = {
-    **{c: "N" for c in "NLRBejn"},
-    **{c: "S" for c in "aAJS"},
+    **{c: "N" for c in "NLRB"},
+    **{c: "S" for c in "aAJSejn"},
     **{c: "V" for c in "VrE"},
     "F": "F",
     **{c: "Q" for c in "/fQ?"},
@@ -470,6 +477,292 @@ def run_stats(S: np.ndarray, P: np.ndarray) -> dict:
                 long_se=r(LTPs, LTPs + LFN), long_ppv=r(LTPp, LTPp + LFP))
 
 
+# ----------------------------------------------------------------------------- 4.4 runs: port of WFDB rxr
+# A line-by-line port of the reference program rxr (WFDB 10.7.0, app/rxr.c, G. Moody, GPL-2.0-or-later), so that
+# the run-by-run statistics are those of the reference implementation named in EC57 4.2, including its handling
+# of AF: inside an AF (or AFL: rxr tests the aux text for "(AF") rhythm segment every N / L / R / B beat counts
+# as an SVEB, the AF onset counts as a maximum-length (> 5) SVE run, and a V / F / N / Q beat or an unreadable
+# segment ends the run; VF ('[' / '(VF') is the VE counterpart. Each annotation file (reference and device) is
+# mapped with its own AF / VF / unreadable state, exactly as rxr's amap() does. Verified record by record
+# against the rxr binary (scripts/wfdb_crosscheck.py).
+_RXR_BEAT = {**{c: "N" for c in "NLRB"}, **{c: "S" for c in "JASaejn"}, **{c: "V" for c in "VrE"}, "F": "F",
+             **{c: "Q" for c in "Q?/f"}}
+
+
+@dataclass
+class _RxrAnn:
+    time: int
+    sym: str
+    sub: int = 0
+    aux: str = ""
+
+
+def read_ann_stream(path_base: str, ext: str) -> list[_RxrAnn]:
+    """Every annotation of a WFDB annotation file, in file order (as WFDB getann() returns them)."""
+    a = wfdb.rdann(path_base, ext)
+    aux = [x.strip("\x00 ").strip() if x else "" for x in a.aux_note]
+    return [_RxrAnn(int(t), str(c), int(st), x) for t, c, st, x in zip(a.sample, a.symbol, a.subtype, aux)]
+
+
+class _Rxr:
+    """State and procedures of rxr.c for one record; `run(stat, type)` is rxr(stat, type)."""
+
+    def __init__(self, ref: list[_RxrAnn], test: list[_RxrAnn], start: int, match_dt: int, end_time: int = 0):
+        self.files = (ref, test)
+        self.start, self.match_dt, self.end_time = start, match_dt, end_time
+        # rxr.c's annot[] is global: rxr() resets only its .time fields, so each pass starts with the other file's
+        # annotation left over from the previous pass (it is read by find_longest_run's first loop).
+        self.annot = [_RxrAnn(0, ""), _RxrAnn(0, "")]
+
+    # --- getann / iannsettime
+    def _getann(self, i: int):
+        f = self.files[i]
+        if self.pos[i] >= len(f):
+            return None
+        x = f[self.pos[i]]
+        self.pos[i] += 1
+        return _RxrAnn(x.time, x.sym, x.sub, x.aux)        # a copy: rxr may overwrite anntyp
+
+    def _initamap(self):
+        self.inaf, self.invf, self.unreadable = [0, 0], [0, 0], [0, 0]
+
+    def amap(self, an: _RxrAnn, i: int) -> str:
+        c = an.sym
+        if c in _RXR_BEAT:
+            m = _RXR_BEAT[c]
+            return ("S" if self.inaf[i] else "N") if m == "N" else m
+        if c == "~":                                        # NOISE
+            if (an.sub & 0x30) == 0x30:
+                if self.unreadable[i]:
+                    return "O"
+                self.unreadable[i] = 1
+                return "U"
+            if self.unreadable[i]:
+                self.unreadable[i] = 0
+                return "C"
+            return "O"
+        if c == "[":                                        # VFON
+            if self.invf[i]:
+                return "O"
+            self.inaf[i] = 0; self.invf[i] = 1
+            return "["
+        if c == "]":                                        # VFOFF
+            if not self.invf[i]:
+                return "O"
+            self.invf[i] = 0
+            return "]"
+        if c == "+":                                        # RHYTHM
+            if not an.aux:
+                return "O"
+            if an.aux.startswith("(AF"):
+                if self.inaf[i]:
+                    return "O"
+                self.inaf[i] = 1; self.invf[i] = 0
+                return "{"
+            if an.aux.startswith("(VF"):
+                if self.invf[i]:
+                    return "O"
+                self.inaf[i] = 0; self.invf[i] = 1
+                return "["
+            if self.inaf[i]:
+                self.inaf[i] = 0
+                return "}"
+            if self.invf[i]:
+                self.invf[i] = 0
+                return "]"
+            return "O"
+        return "O"
+
+    # --- find_longest_run
+    def find_longest_run(self, a: int, t0: int, t1: int, type_: int) -> int:
+        annot = self.annot
+        length = len0 = 0
+        if self.f_end < 0 or self.f_end > t0:
+            return 6
+        if annot[a].time < 0:
+            return 0
+        while annot[a].time < t0:
+            if (type_ == 0 and self.amap(annot[a], a) == "[") or (type_ == 1 and self.amap(annot[a], a) == "{"):
+                while True:
+                    x = self._getann(a)
+                    if x is None:
+                        self.f_end = -1
+                        return 6
+                    annot[a] = x
+                    am = self.amap(annot[a], a)
+                    if not ((type_ == 0 and am not in "]{U") or (type_ == 1 and am not in "}[U")):
+                        break
+                if annot[a].time > t0:
+                    self.f_end = annot[a].time
+                    return 6
+            x = self._getann(a)
+            if x is None:
+                annot[a].time = -1
+                return 0
+            annot[a] = x
+        while annot[a].time <= t1:
+            m = self.amap(annot[a], a)
+            if m in "NQU":
+                if len0 > length:
+                    length = len0
+                len0 = 0
+            elif m in "VF":
+                if type_ == 0:
+                    if len0 < 6:
+                        len0 += 1
+                else:
+                    if len0 > length:
+                        length = len0
+                    len0 = 0
+            elif m == "[":
+                if type_ == 0:
+                    while True:
+                        x = self._getann(a)
+                        if x is None:
+                            self.f_end = -1
+                            return 6
+                        annot[a] = x
+                        if self.amap(annot[a], a) in "]{U":
+                            break
+                    self.f_end = annot[a].time
+                    return 6
+                if len0 > length:
+                    length = len0
+                len0 = 0
+            elif m == "S":
+                if type_ == 1:
+                    if len0 < 6:
+                        len0 += 1
+                else:
+                    if len0 > length:
+                        length = len0
+                    len0 = 0
+            elif m == "{":
+                if type_ == 1:
+                    while True:
+                        x = self._getann(a)
+                        if x is None:
+                            self.f_end = -1
+                            return 6
+                        annot[a] = x
+                        if self.amap(annot[a], a) in "}[U":
+                            break
+                    self.f_end = annot[a].time
+                    return 6
+                if len0 > length:
+                    length = len0
+                len0 = 0
+            x = self._getann(a)
+            if x is None:
+                annot[a].time = -1
+                break
+            annot[a] = x
+        return length if length > len0 else len0
+
+    # --- rxr(stat, type)
+    def run(self, stat: int, type_: int) -> np.ndarray:
+        self.pos = [0, 0]                                   # iannsettime(0L)
+        self._initamap()
+        self.annot[0].time = self.annot[1].time = 0
+        run_start = run_end = 0
+        self.f_end = 0
+        s = np.zeros((7, 7), dtype=np.int64)
+        a, b = (0, 1) if stat == 0 else (1, 0)
+        run_length = [0, 0]
+        run_length[a], run_length[b] = -1, 0
+        annot = self.annot
+        while True:
+            x = self._getann(a)
+            if x is None:
+                break
+            annot[a] = x
+            if annot[a].time >= self.start:
+                if run_length[a] < 0:
+                    run_length[a] = 0
+                break
+            m = self.amap(annot[a], a)
+            if m == "[" and type_ == 0:
+                run_length[a] = 6
+            elif m == "{" and type_ == 1:
+                run_length[a] = 6
+            elif m in "]}":
+                run_length[a] = 0
+        if run_length[a] < 0:
+            raise ValueError("rxr: no annotations in file %d" % a)
+        if run_length[a] > 0:
+            run_start = self.start - self.match_dt
+            run_end = self.start + self.match_dt
+        goflag = True
+        while True:
+            m = self.amap(annot[a], a)
+            if run_length[a] > 0:
+                ends = (m in "NQU") or (m in "VF" and type_ == 1) or (m == "S" and type_ == 0)
+                if ends:
+                    run_length[b] = self.find_longest_run(b, run_start, run_end, type_)
+                    s[run_length[0], run_length[1]] += 1
+                    run_length[a] = 0
+                elif m in "VF":                             # type 0
+                    if run_length[a] < 6:
+                        run_length[a] += 1
+                    run_end = annot[a].time + self.match_dt
+                elif m == "S":                              # type 1
+                    if run_length[a] < 6:
+                        run_length[a] += 1
+                    run_end = annot[a].time + self.match_dt
+                elif (m == "]" and type_ == 0) or (m == "}" and type_ == 1):
+                    run_end = annot[a].time + self.match_dt
+            else:
+                if m in "VF" and type_ == 0:
+                    run_length[a] = 1
+                    run_start = annot[a].time - self.match_dt
+                    run_end = annot[a].time + self.match_dt
+                elif m == "[" and type_ == 0:
+                    run_length[a] = 6
+                    run_start = annot[a].time - self.match_dt
+                elif m == "S" and type_ == 1:
+                    run_length[a] = 1
+                    run_start = annot[a].time - self.match_dt
+                    run_end = annot[a].time + self.match_dt
+                elif m == "{" and type_ == 1:
+                    run_length[a] = 6
+                    run_start = annot[a].time - self.match_dt
+            x = self._getann(a)
+            if x is None:
+                if run_length[a] > 0:
+                    annot[a].sym = "Q"                      # annot[a].anntyp = UNKNOWN
+                else:
+                    goflag = False
+            else:
+                annot[a] = x
+            if not (goflag and (self.end_time <= 0 or annot[a].time <= self.end_time)):
+                break
+        return s
+
+
+def rxr_compare(ref_ann: list[_RxrAnn], test_ann: list[_RxrAnn], fs: float, kind: str = "V",
+                start: int | None = None) -> dict:
+    """Run-by-run comparison (4.4) exactly as WFDB rxr: kind "V" = VE runs, "S" = SVE runs.
+
+    Returns the same dict as run_compare(): S / P (Tables 7 / 8, [reference length, algorithm length], index 6 =
+    "> 5"), n_ref_runs / n_test_runs and the run_stats() statistics.
+    """
+    if kind not in RUN_TARGET:
+        raise ValueError("kind must be 'V' or 'S'")
+    start = int(round(LEARNING_S * fs)) if start is None else start
+    return rxr_compare_all(ref_ann, test_ann, fs, start)[kind]
+
+
+def rxr_compare_all(ref_ann: list[_RxrAnn], test_ann: list[_RxrAnn], fs: float, start: int | None = None) -> dict:
+    """VE and SVE run comparisons, run in rxr's order: rxr(0,0), rxr(1,0), rxr(0,1), rxr(1,1)."""
+    start = int(round(LEARNING_S * fs)) if start is None else start
+    r = _Rxr(ref_ann, test_ann, start, int(round(MATCH_S * fs)))
+    out = {}
+    for kind, t in (("V", 0), ("S", 1)):
+        S, P = r.run(0, t), r.run(1, t)
+        out[kind] = dict(kind=kind, S=S, P=P, n_ref_runs=int(S.sum()), n_test_runs=int(P.sum()), **run_stats(S, P))
+    return out
+
+
 # ----------------------------------------------------------------------------- 4.3.3.1 heart rate
 def heart_rate_series(beats: np.ndarray, fs: float, starts: np.ndarray, w: int) -> np.ndarray:
     """The device's heart-rate measurement: 60 / mean RR of the beats inside each analysis window (bpm).
@@ -629,8 +922,8 @@ def score_record(db: str, rec: str, root: Path, test_base: str, hr_window_s: flo
     st = np.arange(start, n, w)                   # the whole test period; the last window may be shorter
     out.update(hr_error(heart_rate_series(ref.beats, fs, st, w), heart_rate_series(tb, fs, st, w)))
     test_af = rhythm_mask(trs, tra, n, ("(AFIB",))
-    out["af"] = af_compare(rhythm_mask(ref.rhythm_s, ref.rhythm_aux, n, REF_AF_RHYTHMS), test_af, fs, start)
-    out["afib_only"] = af_compare(rhythm_mask(ref.rhythm_s, ref.rhythm_aux, n, ("(AFIB",)), test_af, fs, start)
+    out["af"] = af_compare(rhythm_mask(ref.rhythm_s, ref.rhythm_aux, n, EPICMP_AF_RHYTHMS), test_af, fs, start)
+    out["af_afl"] = af_compare(rhythm_mask(ref.rhythm_s, ref.rhythm_aux, n, REF_AF_RHYTHMS), test_af, fs, start)
     out["total_shutdown_s"] = 0.0   # the device never suspends analysis (it emits no U annotations)
     return out
 
@@ -684,9 +977,11 @@ def score_record_classes(db: str, rec: str, root: Path, test_base: str, ext: str
                          test_af_as_sve_run: bool = True) -> dict:
     """Beat-class (4.3) and run-by-run (4.4) scoring of one record's labelled test annotation file.
 
-    Returns dict(db, rec, beat_class=bxb_classes(..), runs_v=run_compare(kind="V"), runs_s=run_compare(kind="S")).
-    Reference VF segments are VE long runs and reference AF / AFL segments SVE long runs (4.4.2). With
-    test_af_as_sve_run the device's own '(AFIB' segments are likewise SVE long runs in the test file.
+    Returns dict(db, rec, beat_class=bxb_classes(..), runs_v=.., runs_s=..). The run comparisons are those of the
+    reference program rxr (rxr_compare_all, a port of rxr.c): AF / AFL and VF segments of either file are handled
+    as rxr does. runs_v_segment / runs_s_segment keep the earlier segment-based interpretation (run_compare: each
+    reference AF / AFL or VF segment is one long run, 4.4.2) for comparison only. test_af_as_sve_run applies to
+    the segment-based comparison only (rxr always reads the device's rhythm annotations).
     """
     ref = load_reference(db, rec, root)
     fs, n = ref.fs, ref.n
@@ -696,10 +991,12 @@ def score_record_classes(db: str, rec: str, root: Path, test_base: str, ext: str
     test_af = episodes(rhythm_mask(trs, tra, n, ("(AFIB",))) if test_af_as_sve_run else []
     out = dict(db=db, rec=rec)
     out["beat_class"] = bxb_classes(ref.beats, ref.beat_symbols, tb, tsym, fs, start, n, ref.vf, ref.unreadable)
-    out["runs_v"] = run_compare(ref.beats, ref.beat_symbols, tb, tsym, fs, start, n, "V",
-                                ref_long=ref.vf, unreadable=ref.unreadable)
-    out["runs_s"] = run_compare(ref.beats, ref.beat_symbols, tb, tsym, fs, start, n, "S",
-                                ref_long=ref_af, test_long=test_af, unreadable=ref.unreadable)
+    rx = rxr_compare_all(read_ann_stream(str(root / db / rec), "atr"), read_ann_stream(test_base, ext), fs, start)
+    out["runs_v"], out["runs_s"] = rx["V"], rx["S"]
+    out["runs_v_segment"] = run_compare(ref.beats, ref.beat_symbols, tb, tsym, fs, start, n, "V",
+                                        ref_long=ref.vf, unreadable=ref.unreadable)
+    out["runs_s_segment"] = run_compare(ref.beats, ref.beat_symbols, tb, tsym, fs, start, n, "S",
+                                        ref_long=ref_af, test_long=test_af, unreadable=ref.unreadable)
     return out
 
 
