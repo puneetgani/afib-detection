@@ -36,12 +36,14 @@ ideally through an FDA Pre-Submission (Q-Sub).
    * re-run the EC57 test once.
 
    Otherwise, present the current design history to FDA as disclosed.
-2. **Beat classification claims (v2).** The v2 device outputs N / S / V beat classes, so Table 1's VEB and
-   ventricular-run items are now reported (`EC57_REPORT_v2.md`). Results on MIT-BIH, gross:
-   * **VEB:** Se 93.5 %, +P 83.2 %, FPR 1.4 %.
-   * **SVEB:** Se 35.5 %, +P 45.1 %.
-   * **Ventricular runs:** short-run +P 34 %.
-   * **NST:** VEB +P 37 %.
+2. **Beat classification claims (v3).** The device outputs N / S / V beat classes, so Table 1's VEB and
+   ventricular-run items are reported (`submission/EC57_Algorithm_Test_Report.pdf`). v3 results on MIT-BIH,
+   gross (v2 in brackets, scored with the v2 definitions):
+   * **VEB:** Se 90.6 % (93.5), +P 94.5 % (83.2), FPR 0.4 % (1.4).
+   * **SVEB:** Se 21.3 % (35.5), +P 76.8 % (45.1). Escape beats (e, j, n) are now scored as S, as EC57 4.2 and
+     WFDB bxb require; the beat classifier was trained with them as N, which costs SVEB sensitivity.
+   * **Ventricular runs:** short-run +P 75 % (34).
+   * **NST:** VEB Se 79.2 %, +P 84.2 % (37).
 
    Decisions needed:
    * Whether to claim SVEB detection at all. It is optional (Table 2), and the current performance does not
@@ -67,28 +69,37 @@ ideally through an FDA Pre-Submission (Q-Sub).
        vectors over the EC57 windows.
      * Measure timing and RAM on the target. The double-precision feature build needs about 94 KB of RAM and is
        estimated at 50–100 ms per window.
-5a. **False AF (positive predictivity): improved in v2, test set re-used.**
+5a. **False AF (positive predictivity): improved in v2 and v3, test set re-used.**
     * **v1:** gross AF episode +P 56 %, duration +P 79 %.
     * **v2** (beat-class features, tuning fix; designed and selected on training data only): episode +P 82 %,
       duration +P 83 %. Sensitivity is unchanged (episode 98 %, duration 99.8 %). False AF episodes fell from 9
       to 2 (MIT-BIH 209 and 234; none on NST).
+    * **v3** (beat classifier v3, AF hysteresis; selected by nested CV on training data only): no false AF
+      episodes (MIT-BIH and NST); episode +P 100 %. With the primary reference of epicmp (AFIB only) episode Se
+      is 97.4 %, duration Se 99.8 % and duration +P 74.4 %; with AF or flutter as reference (EC57 2.1,
+      supplementary) episode Se 97.8 % and duration +P 83.8 %, the same as before the change of definition.
 
     Remaining duration +P loss is mostly over-extended AF in record 222 (junctional and atrial-bigeminy segments
     next to AF / AFL) and in 219.
 
-    Because v2 was designed after the v1 test results were seen, the EC57 set is no longer untouched. Both
-    reports are kept, and FDA may expect confirmation on data not used before.
+    Because v2 and v3 were designed after earlier test results were seen, the EC57 set is no longer untouched.
+    All reports are kept, and FDA may expect confirmation on data not used before.
 5b. **Beat classifier on the device.** The beat-feature extraction and the two beat models are not yet ported to
-    C, and the v2 AF model has 9 more input features than the C feature port (`firmware/afdet`) covers. Port
-    them and repeat the device-correlation test (`scripts/ec57_device_correlation.py`) for v2.
-6. **Cross-check with the reference WFDB tools.** Run `bxb` and `epicmp` on the annotation files in
-   `results/ec57/annotations/` and reconcile them with the Python results. This independently verifies the
-   comparison software (4.2).
+    C, and the v2 / v3 AF models have 9 more input features than the C feature port (`firmware/afdet`) covers.
+    Port them and repeat the device-correlation test (`scripts/ec57_device_correlation.py`) for v3. The v3 AF
+    hysteresis must be ported as well.
+6. **Cross-check with the reference WFDB tools: done for v3.** WFDB 10.7.0 `bxb`, `rxr` and `epicmp` re-scored
+   the v3 annotation files of all 60 test records: 0 differences in 3660 statistics
+   (`WFDB_CROSSCHECK.md`). The cross-check corrected two definitions in `ec57.py`: escape beats are class S,
+   and the run comparison is now a port of `rxr.c` (beats inside AF count as SVEBs). AF is scored as epicmp
+   does (reference AFIB only). `mxm` is not run (no heart-rate annotations in the device files).
 7. **Real-time behaviour.** The current algorithm is retrospective: it looks up to about 5.5 minutes ahead. If
    the intended use includes real-time notification, design and evaluate a causal variant and report AF time to
    detection for it.
-8. **Atrial flutter.** EC57 counts flutter as AF. The model was trained with flutter windows excluded. Check the
-   flutter results in the report and decide whether to claim flutter or exclude it in the labelling.
+8. **Atrial flutter.** EC57 2.1 counts flutter as AF, but the reference program epicmp scores AFIB only, and
+   the primary v3 AF results follow epicmp (AF-or-flutter results are a supplement). The model was trained with
+   flutter windows excluded and the device reports flutter as AF, which costs duration +P (74.4 % vs 83.8 %).
+   Decide whether to claim flutter detection or to exclude flutter in the labelling.
 9. **Software verification and validation records** under IEC 62304. That includes unit and integration tests
    for the firmware (17 detector tests and 10 EC57-logic tests exist today) and anomaly lists.
 10. **Software of unknown provenance (SOUP) list and SBOM:** numpy, scipy, LightGBM, wfdb, and the compiler and

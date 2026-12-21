@@ -199,7 +199,8 @@ def _fake_tool(d: Path, name: str, body: str = "exit 0"):
     return p
 
 
-def test_find_tools_order_and_missing(tmp_path):
+def test_find_tools_order_and_missing(tmp_path, monkeypatch):
+    monkeypatch.setattr(X, "LOCAL_BIN", tmp_path / "none")   # ignore a real local WFDB build
     a, b = tmp_path / "a", tmp_path / "b"
     a.mkdir(); b.mkdir()
     _fake_tool(a, "bxb"); _fake_tool(b, "bxb"); _fake_tool(b, "rxr")
@@ -244,7 +245,7 @@ def test_run_record_with_fake_tools(tmp_path):
     run = X.run_record("mitdb", "900", tmp_path / "ann", tmp_path / "data", tools, X.DEFAULT_COMMANDS,
                        tmp_path / "raw")
     assert [l["returncode"] for l in run["log"]] == [0, 0, 0], run["log"]
-    assert run["log"][0]["cmd"] == "bxb -r 900 -a atr ec57 -f 5:0 -L bxb.out sd.out"
+    assert run["log"][0]["cmd"] == "bxb -r 900 -a atr ec57 -L bxb.out sd.out"
     assert (tmp_path / "raw" / "af.out").read_text() == texts["af.out"]
     rows, problems = X.check_record("mitdb", "900", py, run)
     assert not problems and all(r["match"] for r in rows)

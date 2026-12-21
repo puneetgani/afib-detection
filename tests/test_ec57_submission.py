@@ -1,5 +1,5 @@
 """The EC57 submission-report generator runs, writes every expected file, and its CSV numbers equal the frozen
-evaluation results (results/ec57/ec57_results_v2.json)."""
+evaluation results (results/ec57/ec57_results_v3.json)."""
 import csv
 import json
 import sys
@@ -12,17 +12,17 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 sys.path.insert(0, str(ROOT / "src"))
 
-RES = ROOT / "results" / "ec57" / "ec57_results_v2.json"
+RES = ROOT / "results" / "ec57" / "ec57_results_v3.json"
 pytestmark = pytest.mark.skipif(not RES.exists() or not (ROOT / "data" / "mitdb").exists(),
                                 reason="frozen EC57 results or reference data not available")
 
 REPORTS = ["bxb_beat_by_beat", "bxb_sveb", "beat_matrix", "beat_matrix_condensed", "shutdown",
            "runs_ventricular", "runs_ventricular_table7_sensitivity", "runs_ventricular_table8_positive_predictivity",
            "runs_supraventricular", "runs_supraventricular_table7_sensitivity",
-           "runs_supraventricular_table8_positive_predictivity", "af", "af_afib_only", "af_time_to_detection",
+           "runs_supraventricular_table8_positive_predictivity", "af", "af_afl", "af_time_to_detection",
            "af_false_positive", "heart_rate"]
 TXT = ["bxb_beat_by_beat", "bxb_sveb", "beat_matrix", "shutdown", "runs_ventricular", "runs_supraventricular", "af",
-       "af_afib_only", "af_time_to_detection", "af_false_positive", "heart_rate"]
+       "af_afl", "af_time_to_detection", "af_false_positive", "heart_rate"]
 PACED = ["bxb_beat_by_beat", "bxb_sveb", "shutdown", "runs_ventricular", "runs_supraventricular", "af",
          "heart_rate"]
 
@@ -140,7 +140,7 @@ def test_af_episode_lists_match_frozen_counts(out, frozen):
     recs = [r for r in frozen["records"] if r["db"] == "mitdb" and not r["paced"]]
     assert len(ttd) == sum(r["af"]["ref_episodes"] for r in recs)
     assert sum(r["Detected"] == "yes" for r in ttd) == s["detection_delay_s"]["n"]
-    fp = [r for r in rows(out / "mitdb_af_false_positive.csv")]
+    fp = [r for r in rows(out / "mitdb_af_false_positive.csv") if r["Record"] != "(none)"]   # placeholder row
     assert len(fp) == s["false_af_episodes"]
 
 

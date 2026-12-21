@@ -316,7 +316,7 @@ def test(cfg, root, workers) -> dict:
             n_records=len(rr),
             qrs_gross=E.gross_qrs(rr), qrs_average=E.average_qrs(rr), qrs_gross_ci95=E.bootstrap_ci(rr, E.gross_qrs),
             af_gross=E.gross_af(rr), af_average=E.average_af(rr), af_gross_ci95=E.bootstrap_ci(rr, E.gross_af),
-            afib_only_gross=E.gross_af(rr, "afib_only"), afib_only_average=E.average_af(rr, "afib_only"),
+            af_afl_gross=E.gross_af(rr, "af_afl"), af_afl_average=E.average_af(rr, "af_afl"),
             detection_delay_s=V1._delay_stats(rr), false_af_episodes=sum(x["af"]["FP"] for x in rr),
             beat_gross=E.gross_beat_class(rr), beat_average=E.average_beat_class(rr),
             beat_gross_ci95=E.bootstrap_ci(rr, E.gross_beat_class),

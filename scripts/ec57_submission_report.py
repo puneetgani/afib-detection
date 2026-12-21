@@ -1,22 +1,25 @@
-"""Build the ANSI/AAMI EC57 algorithm test-report package (v2 device) from the frozen evaluation results.
+"""Build the ANSI/AAMI EC57 algorithm test-report package (v3 device) from the frozen evaluation results.
 
 Every number in the package is computed by this script from the frozen inputs, with the statistics helpers of
 src/afib_detect/ec57.py (class_stats, run_stats, gross_* / average_*), so the figures are identical to the
 evaluation. Nothing is typed by hand.
 
 Inputs (read only):
-  results/ec57/ec57_results_v2.json   per-record results and per-database summary of the v2 evaluation
-  results/ec57/model_v2.json          device identification (v2, current)
+  results/ec57/ec57_results_v3.json   per-record results and per-database summary of the v3 evaluation
+  results/ec57/model_v3.json          device identification (v3, current)
+  results/ec57/model_v2.json          device identification (v2, superseded)
   results/ec57/model.json             device identification (v1, superseded)
-  results/beatclass/model.json        beat classifier identification and training data
+  results/beatclass_v3/model.json     beat classifier identification and training data
   results/ec57/device_correlation.json  host-compiler device correlation (v1)
-  results/ec57/annotations_v2/        the device's WFDB test annotation files (episode start / stop times)
+  results/ec57/wfdb_crosscheck.json   cross-check of the comparisons with the WFDB programs bxb / rxr / epicmp
+  results/ec57/annotations_v3/        the device's WFDB test annotation files (episode start / stop times)
   data/mitdb, data/nstdb              reference annotations (.atr) (episode start / stop times)
 
 Outputs: docs/regulatory/submission/ (fixed-width .txt and .csv reports in the layouts of EC57 Annex A, the PDF
 test report, README.md and MANIFEST.sha256).
 
 Run:  PYTHONPATH=src:scripts .venv/bin/python scripts/ec57_submission_report.py
+(The v2 package and this script's v2 form are kept in git history, commit 7658de1.)
 """
 from __future__ import annotations
 
@@ -38,18 +41,21 @@ import numpy as np
 from afib_detect import ec57 as E
 
 ROOT = Path(__file__).resolve().parents[1]
-RES = ROOT / "results" / "ec57" / "ec57_results_v2.json"
+RES = ROOT / "results" / "ec57" / "ec57_results_v3.json"
+MODEL = ROOT / "results" / "ec57" / "model_v3.json"
 MODEL_V2 = ROOT / "results" / "ec57" / "model_v2.json"
 MODEL_V1 = ROOT / "results" / "ec57" / "model.json"
-BEATCLASS = ROOT / "results" / "beatclass" / "model.json"
+BEATCLASS = ROOT / "results" / "beatclass_v3" / "model.json"
 DEVCORR = ROOT / "results" / "ec57" / "device_correlation.json"
-ANN = ROOT / "results" / "ec57" / "annotations_v2"
+XCHECK = ROOT / "results" / "ec57" / "wfdb_crosscheck.json"
+ANN = ROOT / "results" / "ec57" / "annotations_v3"
+DEVICE = "v3"
 DATA = ROOT / "data"
 BEATDET_SRC = ROOT / "firmware" / "beatdet" / "beatdet.c"
 OUT = ROOT / "docs" / "regulatory" / "submission"
 
 PDF_NAME = "EC57_Algorithm_Test_Report.pdf"
-DOC_TITLE = "ANSI/AAMI EC57 Algorithm Test Report - AF detection and N/S/V beat classification (device v2)"
+DOC_TITLE = "ANSI/AAMI EC57 Algorithm Test Report - AF detection and N/S/V beat classification (device v3)"
 STD = "ANSI/AAMI EC57:2012/(R)2020"
 
 DBS = [  # (summary key, db, file prefix, long name)
@@ -241,7 +247,7 @@ def af_details(row: dict) -> dict:
     _, trs, tra = E.read_test_annotations(str(ANN / db / rec), "ec57")
     test = E.rhythm_mask(trs, tra, n, ("(AFIB",))
     out = {}
-    for key, labels in (("af", E.REF_AF_RHYTHMS), ("afib_only", ("(AFIB",))):
+    for key, labels in (("af", E.EPICMP_AF_RHYTHMS), ("af_afl", E.REF_AF_RHYTHMS)):
         refm = E.rhythm_mask(ref.rhythm_s, ref.rhythm_aux, n, labels)
         chk = E.af_compare(refm, test, fs, start)
         fz = row[key]
@@ -390,7 +396,8 @@ def matrix_report(rows, prefix, db_label) -> Report:
         "x = reference beat not detected while the device was shut down). Oo, Ox, Xo, Xx are not defined ('-').",
         "Layout follows the 4.3 Table 3 order (with the S row and s column of 4.2); Table A.2.2 lists the same",
         "elements with S last. The device outputs only N, S and V labels, so columns f and q are zero.",
-        "AAMI class mapping of the reference symbols: N = N L R B e j n; S = a A J S; V = V r E; F = F;",
+        "AAMI class mapping of the reference symbols (EC57 4.2; as WFDB bxb): N = N L R B; S = a A J S e j n",
+        "(escape beats e, j, n are S); V = V r E; F = F;",
         "Q = / f Q ?. Bundle-branch-block beats (L, R) are class N; the device makes no LBBB / RBBB claim.",
         "Second table: the condensed 11-element matrix of Table A.2.1 computed from the same gross matrix.",
     ]
@@ -478,10 +485,12 @@ def runs_report(rows, prefix, db_label, kind, aggregates=True, summary=None) -> 
     notes = [
         f"{what} run-by-run comparison (4.4). Run target labels: "
         + ("V or F (ventricular ectopic and fusion beats)." if kind == "V" else "S (supraventricular ectopic beats)."),
-        "Couplet = run of 2, short run = 3 to 5, long run = more than 5 (matrix index '>5'). Runs are broken by any",
-        "other beat label and by the edges of the test period and of reference-unreadable segments (4.4.2).",
-        ("Reference VF segments ([ ... ]) count as VE long runs (4.4.2)." if kind == "V" else
-         "Reference AF / AFL rhythm segments count as SVE long runs, and so do the device's own AF segments (4.4.2)."),
+        "Couplet = run of 2, short run = 3 to 5, long run = more than 5 (matrix index '>5'). Computed exactly as",
+        "the reference program rxr (WFDB 10.7; ec57.rxr_compare_all is a port of rxr.c, verified against rxr).",
+        "Runs are broken by any other beat label and by unreadable segments (4.4.2); the match window is 150 ms.",
+        ("Reference and device VF segments count as VE long runs (4.4.2)." if kind == "V" else
+         "Inside an AF or AFL rhythm segment (of either file) every N-class beat counts as an SVEB and the AF onset"
+         " as a long run; a V / F beat ends the run and the next S beat starts a new one (rxr)."),
         "Counts: CTs/CFN = couplet true positive / false negative (sensitivity matrix, Table 7); CTp/CFP = couplet",
         "true positive / false positive (positive-predictivity matrix, Table 8); S.. = short runs; L.. = long runs;",
         "formulas of A.3.5.3 (run_stats). CSe, C+P, SSe, S+P, LSe, L+P in percent ('-' = undefined).",
@@ -509,8 +518,8 @@ def af_report(rows, prefix, db_label, key="af", aggregates=True, summary=None) -
         g = E.gross_af(rows, key)
         av = E.average_af(rows, key)
         if summary is not None:
-            check_dict(g, summary["af_gross" if key == "af" else "afib_only_gross"], f"{key}_gross")
-            check_dict(av, summary["af_average" if key == "af" else "afib_only_average"], f"{key}_average")
+            check_dict(g, summary[f"{key}_gross"], f"{key}_gross")
+            check_dict(av, summary[f"{key}_average"], f"{key}_average")
         body.append(["Sum", s("TPs"), s("FN"), s("TPp"), s("FP"), BLANK, BLANK, BLANK, BLANK, s("ref_af_s"),
                      s("test_af_s")])
         body.append(["Gross"] + [BLANK] * 4 + [g["ep_se"], g["ep_ppv"], g["dur_se"], g["dur_ppv"], BLANK, BLANK])
@@ -524,13 +533,16 @@ def af_report(rows, prefix, db_label, key="af", aggregates=True, summary=None) -
                 for lab, k in (("ESe", "ep_se"), ("E+P", "ep_ppv"), ("DSe", "dur_se"), ("D+P", "dur_ppv"))))
     footer.append(f"Summary of results from {len(rows)} records")
     if key == "af":
-        notes = ["Reference AF = atrial fibrillation OR atrial flutter (EC57 2.1): reference rhythm segments (AFIB",
-                 "and (AFL both count. Device AF = the device's (AFIB rhythm segments."]
+        notes = ["Reference AF = reference (AFIB rhythm segments, as the reference program epicmp scores AF (WFDB",
+                 "10.7, default EC38:2007 behaviour): reference atrial flutter ((AFL) is not AF, so device AF during",
+                 "flutter counts against +P. Device AF = the device's (AFIB rhythm segments. Verified record by",
+                 "record against epicmp (section 5)."]
         title, sfx = "AF episode and duration report, line format", "af"
     else:
-        notes = ["SUPPLEMENTARY: reference AF = atrial fibrillation only ((AFIB segments); atrial flutter segments",
-                 "are not reference AF here. The primary analysis (EC57 2.1, AF or AFL) is in the *_af report."]
-        title, sfx = "AF episode and duration report, AFIB-only reference (supplementary)", "af_afib_only"
+        notes = ["SUPPLEMENTARY: reference AF = atrial fibrillation OR atrial flutter ((AFIB and (AFL segments; the",
+                 "AF definition of EC57 2.1). No WFDB counterpart. The primary analysis (epicmp, (AFIB only) is in",
+                 "the *_af report."]
+        title, sfx = "AF episode and duration report, AF-or-flutter reference (supplementary)", "af_afl"
     notes += [
         "Episode and duration comparison per 4.5 over the test period; episodes are clipped to the test period.",
         "TPs = reference episodes overlapped by device AF; FN = reference episodes not overlapped; TPp = device",
@@ -567,14 +579,14 @@ def af_detection_report(rows, details, prefix, db_label, summary=None) -> Report
     else:
         if summary is not None and summary["detection_delay_s"].get("n", 0) != 0:
             raise SystemExit("detection delay count mismatch")
-        footer.append("No reference AF / AFL episodes in the test period of these records; time to detection "
+        footer.append("No reference AF episodes in the test period of these records; time to detection "
                       "cannot be measured.")
     if not body:
         body.append(["(none)"] + [BLANK] * 8)
     footer.append(f"Summary of results from {len(rows)} records")
     notes = [
         "Adapted from Table A.5 (VF performance report) for AF, as A.3.5.3 requires for AF detectors: one line per",
-        "reference AF episode (AFIB or AFL, clipped to the test period). Times are from the start of the record",
+        "reference AF episode ((AFIB, clipped to the test period). Times are from the start of the record",
         "(m:ss.sss); the test period starts at 5:00.000. Ref rhythm = reference rhythm label(s) in the episode.",
         "Time to detection = onset of the reference episode to the first device-AF sample inside it (0 if the",
         "device AF began earlier). Overlap = device AF time inside the episode (s).",
@@ -605,7 +617,7 @@ def af_false_report(rows, details, prefix, db_label, summary=None) -> Report:
               f"Summary of results from {len(rows)} records"]
     notes = [
         "Adapted from Table A.6 (false VF report) for AF: every device AF episode that does not overlap reference AF",
-        "(AFIB or AFL). Times from the start of the record. Ref rhythm = reference rhythm label(s) during the",
+        "((AFIB). Times from the start of the record. Ref rhythm = reference rhythm label(s) during the",
         "segment; N S V F Q = reference beats of each AAMI class inside the segment.",
     ]
     return Report(f"{prefix}_af_false_positive", "False AF report (device AF episodes with no reference AF)",
@@ -780,8 +792,9 @@ def git_info() -> dict:
         except Exception:
             return ""
     head = run("rev-parse", "HEAD")
-    eval_paths = ["src/afib_detect/ec57.py", "scripts/train_ec57_v2.py", "results/ec57/ec57_results_v2.json",
-                  "results/ec57/model_v2.json", "firmware/beatdet/beatdet.c"]
+    eval_paths = ["src/afib_detect/ec57.py", "scripts/train_ec57_v3.py", "results/ec57/ec57_results_v3.json",
+                  "results/ec57/model_v3.json", "results/beatclass_v3/model.json", "firmware/beatdet/beatdet.c",
+                  "scripts/wfdb_crosscheck.py", "results/ec57/wfdb_crosscheck.json"]
     dirty = run("status", "--porcelain", "--", *eval_paths)
     return dict(head=head or "unknown", eval_files_clean=(dirty == ""), dirty=dirty)
 
@@ -847,7 +860,7 @@ def build_pdf(path: Path, ctx: dict, reports: list[tuple[str, list[Report]]], in
             self.setFillColor(colors.black)
             self.drawString(M, h - 0.42 * inch, f"Document {meta['doc_id']}  |  Revision {meta['revision']}  |  "
                                                 f"Date {meta['date']}")
-            self.drawRightString(w - M, h - 0.42 * inch, "EC57 Algorithm Test Report - device v2")
+            self.drawRightString(w - M, h - 0.42 * inch, "EC57 Algorithm Test Report - device v3")
             self.setLineWidth(0.4)
             self.line(M, h - 0.47 * inch, w - M, h - 0.47 * inch)
             self.line(M, 0.5 * inch, w - M, 0.5 * inch)
@@ -921,7 +934,8 @@ def build_pdf(path: Path, ctx: dict, reports: list[tuple[str, list[Report]]], in
         return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 
     s = ctx["summary"]
-    m2, m1, bc, dc = ctx["model_v2"], ctx["model_v1"], ctx["beatclass"], ctx["devcorr"]
+    m3, m2, m1, bc, dc = ctx["model"], ctx["model_v2"], ctx["model_v1"], ctx["beatclass"], ctx["devcorr"]
+    xc = ctx["xcheck"]
     story = []
 
     # ---------------------------------------------------------------- title page
@@ -975,38 +989,49 @@ def build_pdf(path: Path, ctx: dict, reports: list[tuple[str, list[Report]]], in
 
     # ---------------------------------------------------------------- 2 device
     story.append(P("2 Device under test identification", h1))
-    op = m2["operating_point"]
+    op = m3["operating_point"]
     rows2 = [
-        ("Device / algorithm", "Single-lead AF detector with N / S / V beat classification (v2)"),
-        ("AF model name", m2["name"]), ("AF model version", str(m2["version"])),
-        ("AF model file", f"{m2['model_file']}"),
-        ("AF model SHA-256", f"{m2['model_sha256']} ({ctx['hash_check']['model']})"),
+        ("Device / algorithm", "Single-lead AF detector with N / S / V beat classification (v3)"),
+        ("AF model name", m3["name"]), ("AF model version", str(m3["version"])),
+        ("AF model file", f"{m3['model_file']}"),
+        ("AF model SHA-256", f"{m3['model_sha256']} ({ctx['hash_check']['model']})"),
         ("Beat detector source", f"{BEATDET_SRC.relative_to(ROOT).as_posix()}"),
-        ("Beat detector SHA-256", f"{m2['beatdet_sha256']} ({ctx['hash_check']['beatdet']})"),
+        ("Beat detector SHA-256", f"{m3['beatdet_sha256']} ({ctx['hash_check']['beatdet']})"),
+        ("Beat classifier specification", f"{m3['beatclass_spec']}, SHA-256 {m3['beatclass_spec_sha256']} "
+                                          f"({ctx['hash_check']['bc_spec']})"),
     ]
-    for c in ("V", "S"):
-        mm = m2["beatclass_models"][c]
+    for c in sorted(m3["beatclass_models"], key="VSFQ".index):
+        mm = m3["beatclass_models"][c]
+        thr = m3["beatclass_thresholds"][c]
         rows2.append((f"Beat classifier model {c}", f"{mm['file']}, SHA-256 {mm['sha256']} "
                                                     f"({ctx['hash_check']['bc_' + c]}); decision threshold "
-                                                    f"{m2['beatclass_thresholds'][c]}"))
+                                                    f"{thr}" + (" (class disabled: threshold above 1)"
+                                                                if thr > 1 else "")))
+    rows2.append(("Beat classifier decision", esc(bc["decision"])))
     rows2 += [
-        ("Sampling rate / window", f"{m2['fs']} Hz; {m2['window_s']}-s analysis windows; context scales "
-                                   f"{', '.join('+/-' + str(x) for x in m2['context_scales'])} windows"),
-        ("Input features", f"{len(m2['feature_names'])} per window (RR / HRV, P-wave, QRS morphology and "
+        ("Sampling rate / window", f"{m3['fs']} Hz; {m3['window_s']}-s analysis windows; context scales "
+                                   f"{', '.join('+/-' + str(x) for x in m3['context_scales'])} windows"),
+        ("Input features", f"{len(m3['feature_names'])} per window (RR / HRV, P-wave, QRS morphology and "
                            f"beat-class fractions)"),
-        ("Frozen operating point", f"smoothing +/-{op['k']} windows; threshold {op['thr']}; minimum AF episode "
-                                   f"{op['min_af']} window(s); non-AF gaps shorter than {op['min_gap']} windows "
-                                   f"filled"),
-        ("Selection", esc(m2["selection"])),
+        ("Frozen operating point", f"smoothing +/-{op['k']} windows; hysteresis: AF starts when the window AF "
+                                   f"probability reaches {op['on']} and continues while it stays at or above "
+                                   f"{op['off']}; minimum AF episode {op['min_af']} window(s); non-AF gaps shorter "
+                                   f"than {op['min_gap']} windows filled (base threshold {op['thr']}, the centre "
+                                   f"of the hysteresis search, is not used in the decision)"),
+        ("Selection", esc(m3["selection"])),
+        ("Superseded version (v2)", f"{m2['name']}, SHA-256 {m2['model_sha256']}, threshold "
+                                    f"{m2['operating_point']['thr']}; v2 beat classifier (results/beatclass/). "
+                                    f"Its report (docs/regulatory/EC57_REPORT_v2.md) and submission package (git "
+                                    f"commit 7658de1) are kept as the record."),
         ("Superseded version (v1)", f"{m1['name']}, SHA-256 {m1['model_sha256']}, threshold "
-                                    f"{m1['operating_point']['thr']}. v1 output every beat as N. Superseded by v2; "
-                                    f"its report (docs/regulatory/EC57_REPORT.md) is kept as the record."),
+                                    f"{m1['operating_point']['thr']}. v1 output every beat as N "
+                                    f"(docs/regulatory/EC57_REPORT.md)."),
     ]
     story.append(kv_table(rows2, [1.6 * inch, PORT_W - 1.6 * inch]))
     story.append(Spacer(1, 4))
     story.append(P("The hash checks in brackets were made by this script at report generation against the files "
                    "in the repository. The evaluation itself refuses to run if the model, beat-classifier models or "
-                   "beat-detector source differ from the frozen SHA-256 values (scripts/train_ec57_v2.py).", small))
+                   "beat-detector source differ from the frozen SHA-256 values (scripts/train_ec57_v3.py).", small))
 
     # ---------------------------------------------------------------- 3 protocol
     story.append(P("3 Standard and test protocol", h1))
@@ -1025,20 +1050,25 @@ def build_pdf(path: Path, ctx: dict, reports: list[tuple[str, list[Report]]], in
         "resampled from 360 Hz to the device rate by polyphase resampling; no other filtering or gain change "
         "outside the device; no AGC.",
         "<b>Test annotation files (4.2):</b> the device output is written as WFDB annotation files "
-        "(results/ec57/annotations_v2/): one beat annotation (N, S or V) per detected beat and rhythm-change "
+        "(results/ec57/annotations_v3/): one beat annotation (N, S or V) per detected beat and rhythm-change "
         "annotations (AFIB / (N). The reference .atr files are used unaltered.",
         f"<b>Beat-by-beat comparison (4.3.2):</b> {E.MATCH_S * 1000:.0f} ms match window, the 4.3.2 pairing rule, "
         "O / X pseudo-beats, test beats inside reference VF segments not counted; reference symbols mapped to AAMI "
-        "classes N / S / V / F / Q (section 7, matrix report).",
+        "classes N / S / V / F / Q as WFDB bxb does (escape beats e, j, n are S, EC57 4.2; section 7, matrix "
+        "report).",
         "<b>Heart rate (4.3.3.1):</b> 60 / mean RR per 30-s window of device beats vs reference beats; RMS error.",
         "<b>Run-by-run comparison (4.4):</b> VE and SVE run sensitivity and positive-predictivity matrices "
-        "(Tables 7, 8); couplet, short-run and long-run statistics (A.3.5.3).",
+        "(Tables 7, 8); couplet, short-run and long-run statistics (A.3.5.3); computed exactly as WFDB rxr, "
+        "including its treatment of AF / AFL segments (beats inside AF count as SVEBs).",
         "<b>AF comparison (4.5):</b> episode (overlap criterion) and duration Se / +P, time to detection and false "
-        "AF episodes; reference AF = atrial fibrillation or atrial flutter (2.1).",
+        "AF episodes, as WFDB epicmp scores them: reference AF = (AFIB segments; reference atrial flutter is not "
+        "AF. Results with reference AF = AFIB or AFL (EC57 2.1) are given as a supplement.",
         "<b>Aggregates (A.3.5.1):</b> gross (pooled counts / durations) and average (mean of defined record values) "
         "statistics; record-level bootstrap 95 % confidence limits of gross statistics (2000 resamples, seed 0).",
-        "<b>Comparison software:</b> src/afib_detect/ec57.py, a Python implementation of the bxb / rxr / epicmp "
-        "comparisons written from the text of the standard; logic verified by tests/test_ec57.py. See section 5.",
+        f"<b>Comparison software:</b> src/afib_detect/ec57.py, a Python implementation of the bxb / rxr / epicmp "
+        f"comparisons (the run comparison is a port of rxr.c), unit-tested by tests/test_ec57.py and cross-checked "
+        f"against the WFDB {esc(xc['wfdb_version'])} programs on all {xc['n_records']} test records with "
+        f"{xc['n_primary_mismatch']} differences (section 5).",
         f"<b>Test environment (3.3):</b> host computer, {esc(ctx['env']['platform'])}, Python "
         f"{ctx['env']['python']}; " + ", ".join(f"{k} {v}" for k, v in ctx["env"]["pkgs"].items()) +
         " (versions present at report generation; the evaluation environment is disclosed in "
@@ -1048,19 +1078,21 @@ def build_pdf(path: Path, ctx: dict, reports: list[tuple[str, list[Report]]], in
 
     # ---------------------------------------------------------------- 4 data separation
     story.append(P("4 Test data and training / test separation", h1))
-    tr_af = m2["training_subjects"]
+    tr_af = m3["training_subjects"]
     tr_bc = bc["training_subjects"]
+    bcb = bc["training_beats"]["clean"]
     count_by_db = lambda subs: ", ".join(f"{d} {sum(1 for x in subs if x.split('/')[0] == d)}"
                                          for d in sorted({x.split('/')[0] for x in subs}))
     story += bullets([
-        f"<b>AF model:</b> trained and tuned on {', '.join(m2['training_databases'])} only "
-        f"({len(tr_af)} subjects: {count_by_db(tr_af)}; {m2['training_windows']} training windows). "
-        f"Noise augmentation used NST noise recordings {', '.join(m2['augmentation_noise'])} only; em (the noise "
+        f"<b>AF model:</b> trained and tuned on {', '.join(m3['training_databases'])} only "
+        f"({len(tr_af)} subjects: {count_by_db(tr_af)}; {m3['training_windows']} training windows). "
+        f"Noise augmentation used NST noise recordings {', '.join(m3['augmentation_noise'])} only; em (the noise "
         f"source of the NST test records) was excluded.",
         f"<b>Beat classifier:</b> trained on {', '.join(bc['training_databases'])} ({len(tr_bc)} subjects: "
-        f"{count_by_db(tr_bc)}; beats N {bc['training_beats']['N']}, S {bc['training_beats']['S']}, "
-        f"V {bc['training_beats']['V']}; at most {bc['n_per_record_cap']} N beats per record). Classes trained: "
-        f"{' / '.join(bc['classes'])}; F and Q not trained.",
+        f"{count_by_db(tr_bc)}; clean-signal beats N {bcb['N']}, S {bcb['S']}, V {bcb['V']}, F {bcb['F']}, "
+        f"Q {bcb['Q']}; at most {bc['caps']['N']['clean']} N beats per record and condition; noise augmentation "
+        f"with {', '.join(bc['noise_augmentation']['records'])} only). Classes trained: "
+        f"{' / '.join(bc['classes'])}.",
         f"<b>Overlap with the test sets:</b> training subjects drawn from mitdb or nstdb: "
         f"{ctx['overlap_count']} (checked by this script). NST records contain the ECG of MIT-BIH subjects 118 "
         "and 119; the evaluation refuses to run if any test record's source subject is in training.",
@@ -1068,9 +1100,9 @@ def build_pdf(path: Path, ctx: dict, reports: list[tuple[str, list[Report]]], in
         "window, the context scales and the LightGBM hyperparameters were fixed earlier in development in "
         "experiments whose training and selection data included MIT-BIH Arrhythmia records. The model weights "
         "and operating point were fitted on the training databases above only.",
-        "<b>Test set re-use:</b> the v2 device was designed after the v1 results on this same test set had been "
-        "seen. The v2 changes were developed and selected on training data only, but the test set is no longer "
-        "untouched.",
+        "<b>Test set re-use:</b> the v3 device was designed after the v1 and v2 results on this same test set had "
+        "been seen. The v3 changes (beat classifier v3, AF hysteresis) were developed and selected by nested "
+        "cross-validation on training data only, but the test set is no longer untouched.",
     ])
 
     # ---------------------------------------------------------------- 5 deviations
@@ -1078,11 +1110,16 @@ def build_pdf(path: Path, ctx: dict, reports: list[tuple[str, list[Report]]], in
     story.append(P("The following items are disclosed so that a reviewer can judge the evidential weight of "
                    "these results. Items marked <b>outstanding</b> are open work."))
     dev_items = [
-        "<b>Comparison software (4.2).</b> All comparisons were computed by a Python implementation "
-        "(src/afib_detect/ec57.py) equivalent in function to WFDB bxb, rxr and epicmp, written from the text of "
-        "the standard and covered by unit tests (tests/test_ec57.py). <b>The reference WFDB C tools were NOT "
-        "run</b>; the cross-check of these results with bxb / rxr / epicmp on the same annotation files is "
-        "<b>outstanding</b>. The annotation files are in WFDB format so that a third party can do this.",
+        f"<b>Comparison software (4.2).</b> All comparisons were computed by a Python implementation "
+        f"(src/afib_detect/ec57.py) of WFDB bxb, rxr and epicmp, covered by unit tests (tests/test_ec57.py). The "
+        f"same device annotation files were re-scored with the reference WFDB {esc(xc['wfdb_version'])} C programs "
+        f"bxb, rxr and epicmp (scripts/wfdb_crosscheck.py; docs/regulatory/WFDB_CROSSCHECK.md): "
+        f"{xc['n_compared']} of {xc['n_records']} records compared, {xc['n_primary']} statistics, "
+        f"<b>{xc['n_primary_mismatch']} differences</b> (counts exact; printed percentages within the last "
+        f"printed digit). The cross-check found and led to the correction of two definitions: escape beats "
+        f"(e, j, n) are now class S, and the run comparison follows rxr's treatment of AF segments. mxm was not "
+        f"run (the device files carry no heart-rate measurement annotations). WFDB was built from source "
+        f"(tag 10.7.0, github.com/bemoody/wfdb) because the PhysioNet download was unavailable.",
         "<b>AHA database not tested.</b> EC57 Table 1 requires QRS detection, heart rate, VEB and shutdown "
         "results on the AHA database as well. The AHA database was not available; this requirement is "
         "<b>outstanding</b>. CU and ESC databases were not used (no VF or ST claim).",
@@ -1090,8 +1127,9 @@ def build_pdf(path: Path, ctx: dict, reports: list[tuple[str, list[Report]]], in
         "feature set, window length, context scales, hyperparameters) were made in experiments that used "
         "MIT-BIH records (section 4). The MIT-BIH results are therefore not a fully independent test of those "
         "choices.",
-        "<b>v2 designed after v1 results were seen.</b> v1 (superseded) was evaluated on the same test set; the "
-        "v2 design was motivated by those results. Confirmation on data not used before may be expected.",
+        "<b>v3 designed after v1 and v2 results were seen.</b> v1 and v2 (superseded) were evaluated on the same "
+        "test set; the v3 design was motivated by those results. Confirmation on data not used before may be "
+        "expected.",
         "<b>SVEB not claimed.</b> SVEB and SVE-run statistics are reported for information only.",
         "<b>LBBB / RBBB reported as N.</b> Bundle-branch-block beats are AAMI class N and the device outputs them "
         "as N; there is no LBBB / RBBB claim. The beat-labelled training databases contain no LBBB beats.",
@@ -1099,17 +1137,19 @@ def build_pdf(path: Path, ctx: dict, reports: list[tuple[str, list[Report]]], in
         f"feature extraction and classifier was done for <b>v1 only</b> ({dc['model']}): "
         f"{dc['records_bit_identical_features']} of {len(dc['records'])} records with bit-identical features, "
         f"{dc['total_decision_flips']} AF decision flips in {dc['total_windows']} windows, host "
-        f"{esc(dc['host'])}. For v2 the beat-classifier and the additional features are not yet ported to C, "
+        f"{esc(dc['host'])}. For v3 the beat classifier and the additional features are not yet ported to C, "
         f"and no test on the target hardware has been done.",
         "<b>Retrospective (non-causal) analysis.</b> Each AF decision uses neighbouring-window context of up to "
         "about 5 minutes of later signal. Results apply to recording analysis (Holter / patch), not real-time "
         "alarms; time to detection is reported for this retrospective output.",
         "<b>Heart-rate output.</b> The firmware does not yet output a heart rate; the disclosed formula was applied "
         "to the device's beat annotations.",
-        "<b>Implementation choices:</b> reference AF includes atrial flutter (2.1; AFIB-only results are given as a "
-        "supplement); episodes are clipped to the test period; atrial / nodal escape beats (e, j, n) are mapped to "
-        "N as in WFDB bxb (the 4.2 text lists escape beats under S); % N and S missed during shutdown uses all "
-        "reference N and S beats as denominator; device AF segments count as SVE long runs.",
+        "<b>Implementation choices:</b> reference AF = (AFIB only, as epicmp (EC57 2.1 includes atrial flutter; "
+        "AF-or-AFL results are given as a supplement); episodes are clipped to the test period; escape beats "
+        "(e, j, n) are class S as in EC57 4.2 and WFDB bxb; % N and S missed during shutdown uses all reference N "
+        "and S beats as denominator; SVE runs inside AF / AFL follow rxr (the device's own AF segments included). "
+        "The beat classifier itself was trained with escape beats as N (de Chazal convention), so escape beats "
+        "it labels N count as missed SVEBs.",
         "<b>Acceptance criteria.</b> EC57 defines test and reporting methods, not pass / fail limits. No acceptance "
         "criteria were pre-specified for this report.",
     ]
@@ -1177,15 +1217,14 @@ def build_pdf(path: Path, ctx: dict, reports: list[tuple[str, list[Report]]], in
     story.append(PageBreak())
     story.append(P("8 Conclusion", h1))
     story.append(P(
-        "This report documents the performance of the device v2 algorithm on the MIT-BIH Arrhythmia and NST "
+        "This report documents the performance of the device v3 algorithm on the MIT-BIH Arrhythmia and NST "
         "databases, computed and presented as EC57 specifies. The conclusion is descriptive only. EC57 defines "
         "how algorithm performance is tested and reported; it does not define pass / fail criteria, and no "
         "acceptance criteria were pre-specified. This report therefore makes <b>no claim of compliance, "
         "acceptance or regulatory (FDA) readiness</b>."))
     story.append(P(f"The principal results (gross, MIT-BIH, {s['MIT-BIH']['n_records']} records) are in section 6. Before these results can "
-                   "support a submission, at least the outstanding items of section 5 must be addressed: the "
-                   "cross-check with the reference WFDB tools, AHA database testing, and device correlation on the "
-                   "target hardware for v2. docs/regulatory/REGULATORY_GAPS.md lists the remaining device-level, "
+                   "support a submission, at least the outstanding items of section 5 must be addressed: AHA "
+                   "database testing and device correlation on the target hardware for v3. docs/regulatory/REGULATORY_GAPS.md lists the remaining device-level, "
                    "quality-system and clinical evidence."))
 
     # ---------------------------------------------------------------- 9 signatures
@@ -1256,8 +1295,8 @@ FILE_DOCS = [  # (suffix pattern, description, EC57 reference)
      "Table A.7; Tables 7, 8; 4.4"),
     ("_runs_supraventricular", "SVE couplet and run report (information only); *_table7/8 CSV = run matrices",
      "Table A.7; Tables 7, 8; 4.4"),
-    ("_af", "AF episode and duration report, epicmp style (reference AF = AFIB or AFL)", "Table A.4; 4.5"),
-    ("_af_afib_only", "Supplementary AF report, reference AF = AFIB only", "Table A.4; 4.5"),
+    ("_af", "AF episode and duration report, epicmp style (reference AF = AFIB, as epicmp)", "Table A.4; 4.5"),
+    ("_af_afl", "Supplementary AF report, reference AF = AFIB or AFL (EC57 2.1)", "Table A.4; 4.5"),
     ("_af_time_to_detection", "Per reference AF episode: start, stop, detected, time to detection",
      "Table A.5 adapted to AF; A.3.5.3"),
     ("_af_false_positive", "Per false device AF episode: start, stop, duration, reference labels",
@@ -1268,7 +1307,7 @@ FILE_DOCS = [  # (suffix pattern, description, EC57 reference)
 
 def write_readme(path: Path, files: list[str], pdf_sha: str, meta: dict, counts: dict, paced: list[str]):
     lines = [
-        "# EC57 algorithm test-report package (device v2)",
+        "# EC57 algorithm test-report package (device v3)",
         "",
         "Generated by `scripts/ec57_submission_report.py` from the frozen evaluation results. **Do not edit any file "
         "in this folder by hand**; regenerate instead.",
@@ -1284,9 +1323,11 @@ def write_readme(path: Path, files: list[str], pdf_sha: str, meta: dict, counts:
         ".venv/bin/python -m pytest tests/test_ec57_submission.py",
         "```",
         "",
-        "Inputs (read only): `results/ec57/ec57_results_v2.json`, `results/ec57/model_v2.json`, "
-        "`results/ec57/model.json` (v1), `results/beatclass/model.json`, `results/ec57/device_correlation.json`, "
-        "the device annotation files in `results/ec57/annotations_v2/` and the reference annotations in "
+        "Inputs (read only): `results/ec57/ec57_results_v3.json`, `results/ec57/model_v3.json`, "
+        "`results/ec57/model_v2.json` and `results/ec57/model.json` (superseded v2, v1), "
+        "`results/beatclass_v3/model.json`, `results/ec57/device_correlation.json`, "
+        "`results/ec57/wfdb_crosscheck.json`, the device annotation files in `results/ec57/annotations_v3/` and "
+        "the reference annotations in "
         "`data/mitdb`, `data/nstdb` (used only to list AF episode start / stop times; the script checks that they "
         "reproduce the frozen per-record AF results exactly). All statistics are computed with the helpers of "
         "`src/afib_detect/ec57.py`, and the script stops if any recomputed aggregate differs from the frozen "
@@ -1297,8 +1338,11 @@ def write_readme(path: Path, files: list[str], pdf_sha: str, meta: dict, counts:
         "FDA does not prescribe these file formats. The layouts follow the example reports of ANSI/AAMI EC57 "
         "Annex A (the formats printed by the WFDB tools bxb, rxr and epicmp). In an FDA submission (for example "
         "the performance-testing section of an eSTAR) the PDF report is attached; the .txt / .csv files are the "
-        "machine-readable supporting data. The results were computed by a Python equivalent of bxb / rxr / epicmp; "
-        "the reference WFDB tools were not run (see section 5 of the PDF).",
+        "machine-readable supporting data. The results were computed by a Python implementation of bxb / rxr / "
+        "epicmp and cross-checked against the reference WFDB programs on the same annotation files "
+        "(`docs/regulatory/WFDB_CROSSCHECK.md`; section 5 of the PDF).",
+        "",
+        "The superseded v2 package is in git history (commit 7658de1).",
         "",
         "## Files",
         "",
@@ -1337,7 +1381,7 @@ def write_readme(path: Path, files: list[str], pdf_sha: str, meta: dict, counts:
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--out", type=Path, default=OUT)
-    ap.add_argument("--doc-id", default="EC57-ATR-AFD-V2")
+    ap.add_argument("--doc-id", default="EC57-ATR-AFD-V3")
     ap.add_argument("--revision", default="Draft A")
     ap.add_argument("--date", default=dt.date.today().isoformat())
     args = ap.parse_args(argv)
@@ -1345,26 +1389,35 @@ def main(argv=None):
     out.mkdir(parents=True, exist_ok=True)
 
     res = json.loads(RES.read_text())
+    m3 = json.loads(MODEL.read_text())
     m2 = json.loads(MODEL_V2.read_text())
     m1 = json.loads(MODEL_V1.read_text())
     bc = json.loads(BEATCLASS.read_text())
     dc = json.loads(DEVCORR.read_text())
-    if res["model"] != m2["name"]:
-        raise SystemExit("results file and model_v2.json name different models")
-    if res["operating_point"] != m2["operating_point"]:
-        raise SystemExit("operating point in results differs from model_v2.json")
+    if res["model"] != m3["name"]:
+        raise SystemExit("results file and model_v3.json name different models")
+    if res["operating_point"] != m3["operating_point"]:
+        raise SystemExit("operating point in results differs from model_v3.json")
+    xj = json.loads(XCHECK.read_text())
+    if xj.get("version") != DEVICE or xj.get("status") == "not_run":
+        raise SystemExit(f"{XCHECK.relative_to(ROOT)} is not a completed cross-check of device {DEVICE}; run "
+                         f"scripts/wfdb_crosscheck.py --version {DEVICE}")
+    if xj["python_results"] != RES.relative_to(ROOT).as_posix():
+        raise SystemExit("cross-check was run against a different results file")
+    xcheck = dict(xj["summary"], wfdb_version=xj.get("wfdb_version", "unknown"), generated=xj["generated"])
     summary = res["summary"]
     recs = res["records"]
 
     hash_check = {}
-    for k, p, h in (("model", ROOT / m2["model_file"], m2["model_sha256"]), ("beatdet", BEATDET_SRC,
-                                                                            m2["beatdet_sha256"]),
-                    ("bc_V", ROOT / m2["beatclass_models"]["V"]["file"], m2["beatclass_models"]["V"]["sha256"]),
-                    ("bc_S", ROOT / m2["beatclass_models"]["S"]["file"], m2["beatclass_models"]["S"]["sha256"])):
+    checks = [("model", ROOT / m3["model_file"], m3["model_sha256"]),
+              ("beatdet", BEATDET_SRC, m3["beatdet_sha256"]),
+              ("bc_spec", ROOT / m3["beatclass_spec"], m3["beatclass_spec_sha256"])]
+    checks += [(f"bc_{c}", ROOT / mm["file"], mm["sha256"]) for c, mm in m3["beatclass_models"].items()]
+    for k, p, h in checks:
         hash_check[k] = ("verified: file matches" if p.exists() and sha256(p) == h else
                          "NOT VERIFIED: file missing or different")
-    if bc["models"] != m2["beatclass_models"]:
-        raise SystemExit("beat classifier models differ between model_v2.json and beatclass/model.json")
+    if bc["models"] != m3["beatclass_models"]:
+        raise SystemExit("beat classifier models differ between model_v3.json and beatclass_v3/model.json")
 
     by_db = {}
     for sk, db, prefix, long in DBS:
@@ -1375,12 +1428,13 @@ def main(argv=None):
     paced_rows = [r for r in recs if r["paced"]]
 
     meta = dict(
-        device=f"{m2['name']} (v{m2['version']}); AF model SHA-256 {m2['model_sha256']}; beat detector "
-               f"firmware/beatdet/beatdet.c SHA-256 {m2['beatdet_sha256']}; beat classifier BC_V {m2['beatclass_models']['V']['sha256'][:16]}..., "
-               f"BC_S {m2['beatclass_models']['S']['sha256'][:16]}...",
-        comparison="src/afib_detect/ec57.py (Python implementation of the bxb / rxr / epicmp comparisons written "
-                   "from the standard; WFDB C tools not run)",
-        source=f"results/ec57/ec57_results_v2.json (SHA-256 {sha256(RES)})",
+        device=f"{m3['name']} (v{m3['version']}); AF model SHA-256 {m3['model_sha256']}; beat detector "
+               f"firmware/beatdet/beatdet.c SHA-256 {m3['beatdet_sha256']}; beat classifier spec "
+               f"{m3['beatclass_spec']} SHA-256 {m3['beatclass_spec_sha256'][:16]}...",
+        comparison=f"src/afib_detect/ec57.py (Python implementation of the bxb / rxr / epicmp comparisons; "
+                   f"cross-checked against WFDB {xcheck['wfdb_version']} bxb / rxr / epicmp: "
+                   f"{xcheck['n_primary_mismatch']} differences in {xcheck['n_primary']} statistics)",
+        source=f"results/ec57/ec57_results_v3.json (SHA-256 {sha256(RES)})",
         doc_id=args.doc_id, revision=args.revision, date=args.date)
 
     # AF episode details (recomputed and checked against the frozen results)
@@ -1406,7 +1460,7 @@ def main(argv=None):
             runs_report(rows, prefix, lab, "V", summary=su),
             runs_report(rows, prefix, lab, "S", summary=su),
             af_report(rows, prefix, lab, "af", summary=su),
-            af_report(rows, prefix, lab, "afib_only", summary=su),
+            af_report(rows, prefix, lab, "af_afl", summary=su),
             af_detection_report(rows, details, prefix, lab, summary=su),
             af_false_report(rows, details, prefix, lab, summary=su),
             hr_report(rows, prefix, lab, summary=su),
@@ -1443,19 +1497,22 @@ def main(argv=None):
     # identification of inputs
     ann_sha, ann_n = sha256_dir(ANN, "*.ec57")
     inputs = [
-        ("results/ec57/ec57_results_v2.json", "frozen v2 results", sha256(RES)),
-        ("results/ec57/model_v2.json", "device identification v2", sha256(MODEL_V2)),
+        ("results/ec57/ec57_results_v3.json", "frozen v3 results", sha256(RES)),
+        ("results/ec57/model_v3.json", "device identification v3", sha256(MODEL)),
+        ("results/ec57/model_v2.json", "device identification v2 (superseded)", sha256(MODEL_V2)),
         ("results/ec57/model.json", "device identification v1 (superseded)", sha256(MODEL_V1)),
-        ("results/beatclass/model.json", "beat classifier identification", sha256(BEATCLASS)),
+        ("results/beatclass_v3/model.json", "beat classifier identification", sha256(BEATCLASS)),
         ("results/ec57/device_correlation.json", "host device correlation (v1)", sha256(DEVCORR)),
-        (m2["model_file"], "AF model (v2)", sha256(ROOT / m2["model_file"])),
-        (m2["beatclass_models"]["V"]["file"], "beat classifier V", sha256(ROOT / m2["beatclass_models"]["V"]["file"])),
-        (m2["beatclass_models"]["S"]["file"], "beat classifier S", sha256(ROOT / m2["beatclass_models"]["S"]["file"])),
+        ("results/ec57/wfdb_crosscheck.json", "WFDB bxb / rxr / epicmp cross-check", sha256(XCHECK)),
+        (m3["model_file"], "AF model (v3)", sha256(ROOT / m3["model_file"])),
+    ] + [(mm["file"], f"beat classifier {c}", sha256(ROOT / mm["file"]))
+         for c, mm in sorted(m3["beatclass_models"].items(), key=lambda x: "VSFQ".index(x[0]))] + [
         ("firmware/beatdet/beatdet.c", "beat detector source", sha256(BEATDET_SRC)),
         ("src/afib_detect/ec57.py", "comparison software", sha256(ROOT / "src/afib_detect/ec57.py")),
         ("tests/test_ec57.py", "comparison software tests", sha256(ROOT / "tests/test_ec57.py")),
+        ("scripts/wfdb_crosscheck.py", "WFDB cross-check script", sha256(ROOT / "scripts/wfdb_crosscheck.py")),
         ("scripts/ec57_submission_report.py", "this report generator", sha256(Path(__file__).resolve())),
-        (f"results/ec57/annotations_v2/ ({ann_n} files)", "device test annotation files (combined hash of "
+        (f"results/ec57/annotations_v3/ ({ann_n} files)", "device test annotation files (combined hash of "
                                                           "sorted path + file SHA-256)", ann_sha),
     ]
     for db in ("mitdb", "nstdb"):
@@ -1464,8 +1521,9 @@ def main(argv=None):
             inputs.append((f"data/{db}.SHA256SUMS.txt", f"{db} file checksums (PhysioNet)", sha256(p)))
     outputs = [(p.name, sha256(p)) for p in sorted(written, key=lambda x: x.name)]
 
-    tr = m2["training_subjects"] + bc["training_subjects"]
-    ctx = dict(meta=meta, summary=summary, model_v2=m2, model_v1=m1, beatclass=bc, devcorr=dc,
+    tr = m3["training_subjects"] + bc["training_subjects"]
+    ctx = dict(meta=meta, summary=summary, model=m3, model_v2=m2, model_v1=m1, beatclass=bc, devcorr=dc,
+               xcheck=xcheck,
                hash_check=hash_check, git=git_info(), key_report=key_rep, af_text=af_text,
                paced_recs=[r["rec"] for r in paced_rows], nst_recs=[r["rec"] for r in by_db["NST"]],
                overlap_count=sum(1 for x in tr if x.split("/")[0] in ("mitdb", "nstdb")),

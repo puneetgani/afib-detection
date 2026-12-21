@@ -6,7 +6,7 @@ files with the WFDB C programs and compares every statistic, record by record:
 
     bxb    -> QRS / VEB line-format report (and SVEB report)    vs  beat_class matrix / QTP QFN QFP
     rxr    -> VE and SVE run line-format reports                vs  runs_v / runs_s
-    epicmp -> AF episode / duration line-format report          vs  af (and afib_only)
+    epicmp -> AF episode / duration line-format report          vs  af (reference (AFIB only, as epicmp)
 
 mxm (measurement comparison) is located but not run: the device annotation files carry no heart-rate measurement
 annotations, so the Python heart-rate comparison (4.3.3.1) has no WFDB counterpart here. sumstats, when found,
@@ -44,6 +44,7 @@ REQUIRED_TOOLS = ("bxb", "rxr", "epicmp")
 LOCAL_BIN = ROOT / "tools" / "wfdb-install" / "bin"
 
 VERSIONS = {
+    "v3": dict(ann_dir=ROOT / "results/ec57/annotations_v3", results=ROOT / "results/ec57/ec57_results_v3.json"),
     "v2": dict(ann_dir=ROOT / "results/ec57/annotations_v2", results=ROOT / "results/ec57/ec57_results_v2.json"),
     "v1": dict(ann_dir=ROOT / "results/ec57/annotations", results=ROOT / "results/ec57/ec57_results.json"),
 }
@@ -57,9 +58,9 @@ START = "5:0"                # EC57 3.1.1 / A.3.1: 5-min learning period (also t
 #   epicmp -A FILE: AF episode / duration report; -f defaults to 5 min, as EC57 requires.
 # If the installed version differs, override the templates; the parser identifies each report by its header.
 DEFAULT_COMMANDS = {
-    "bxb": "{tool} -r {rec} -a atr {ann} -f {start} -L {out1} {out2}",
-    "rxr": "{tool} -r {rec} -a atr {ann} -f {start} -L {out1} {out2}",
-    "epicmp": "{tool} -r {rec} -a atr {ann} -A {out1}",
+    "bxb": "{tool} -r {rec} -a atr {ann} -L {out1} {out2}",
+    "rxr": "{tool} -r {rec} -a atr {ann} -L {out1} {out2}",
+    "epicmp": "{tool} -r {rec} -a atr {ann} -l -A {out1}",
 }
 OUTPUT_FILES = {"bxb": ("bxb.out", "sd.out"), "rxr": ("vruns.out", "sruns.out"), "epicmp": ("af.out", None)}
 
@@ -117,6 +118,10 @@ _SKIP_FIRST = {"sum", "gross", "average", "total", "summary", "record", "(none)"
 
 # column names per report kind when a file has no header line (positional fallback)
 DEFAULT_COUNT_NAMES = {
+    # bxb -L (WFDB 10.7 app/bxb.c, fflag 5): one line with the QRS, VEB and SVEB statistics
+    "bxb_full": ["Nn'", "Sn'", "Vn'", "Fn'", "On'", "Ns", "Ss", "Vs", "Fs'", "Os'",
+                 "Nv", "Sv", "Vv", "Fv'", "Ov'", "No'", "So'", "Vo'", "Fo'"],
+    "bxb_shutdown_s": ["Nx", "Sx", "Vx", "Fx", "Qx"],
     "bxb_veb": ["Nn'", "Vn'", "Fn'", "On'", "Nv", "Vv", "Fv'", "Ov'", "No'", "Vo'", "Fo'"],
     "bxb_sveb": ["Nn'", "Sn'", "Vn'", "On'", "Ns", "Ss", "Vs", "Os", "No'", "So'", "Vo'"],
     "bxb_shutdown": ["Nx", "Vx", "Fx", "Qx"],
@@ -124,6 +129,8 @@ DEFAULT_COUNT_NAMES = {
     "epicmp": ["TPs", "FN", "TPp", "FP"],
 }
 DEFAULT_STAT_NAMES = {
+    "bxb_full": ["Q Se", "Q +P", "V Se", "V +P", "S Se", "S +P", "RR err"],
+    "bxb_shutdown_s": ["% beats missed", "% N missed", "% S missed", "% V missed", "% F missed", "Shutdown time"],
     "bxb_veb": ["Q Se", "Q +P", "V Se", "V +P", "V FPR"],
     "bxb_sveb": ["Q Se", "Q +P", "SV Se", "SV +P", "SV FPR"],
     "bxb_shutdown": ["% beats missed", "% N missed", "% V missed", "% F missed", "Shutdown time"],
@@ -139,10 +146,14 @@ def report_kind(count_names: list[str]) -> str | None:
         return "rxr"
     if "TPs" in s and "TPp" in s:
         return "epicmp"
+    if "Ss" in s and "Vv" in s:
+        return "bxb_full"
     if "Ss" in s:
         return "bxb_sveb"
     if "Vv" in s:
         return "bxb_veb"
+    if "Sx" in s:
+        return "bxb_shutdown_s"
     if s & {"Nx", "Vx", "Qx"}:
         return "bxb_shutdown"
     return None
@@ -219,6 +230,7 @@ ROWS, COLS = "NSVFQOX", "nsvfqox"
 # How bxb condenses the 7x7 matrix in each line-format report (assumed from EC57 Table A.2 / A.2.1, where the VEB
 # report merges S into N, Q into F and X into O; the SVEB grouping is an assumption, flagged in the output).
 GROUPS = {
+    "bxb_full": (dict(N="N", S="S", V="V", F="FQ", O="OX"), dict(n="nfq", s="s", v="v", o="ox")),
     "bxb_veb": (dict(N="NS", V="V", F="FQ", O="OX"), dict(n="nsfq", v="v", o="ox")),
     "bxb_sveb": (dict(N="NFQ", S="S", V="V", O="OX"), dict(n="nvfq", s="s", o="ox")),
 }
@@ -238,6 +250,11 @@ def python_cell(matrix, kind: str, name: str) -> int | None:
 def wfdb_derived(kind: str, counts: dict) -> dict:
     """The comparison counts of A.3.5.2 / A.3.5.3 / 4.5 derived from a WFDB report's (condensed) counts."""
     g = lambda *n: sum(counts.get(x, counts.get(x + "'", 0)) for x in n)
+    if kind == "bxb_full":   # bxb.c QTP / QFN / QFP / VTP / VFN / VFP / STP / SFN / SFP
+        return dict(QTP=g("Nn", "Sn", "Vn", "Fn", "Ns", "Ss", "Vs", "Fs", "Nv", "Sv", "Vv", "Fv"),
+                    QFN=g("No", "So", "Vo", "Fo"), QFP=g("On", "Os", "Ov"),
+                    VTP=g("Vv"), VFN=g("Vn", "Vs", "Vo"), VFP=g("Nv", "Sv", "Ov"),
+                    SVTP=g("Ss"), SVFN=g("Sn", "Sv", "So"), SVFP=g("Ns", "Vs", "Fs", "Os"))
     if kind == "bxb_veb":
         return dict(QTP=g("Nn", "Vn", "Fn", "Nv", "Vv", "Fv"), QFN=g("No", "Vo", "Fo"), QFP=g("On", "Ov"),
                     VTP=g("Vv"), VFN=g("Vn", "Vo"), VFP=g("Nv", "Ov"))
@@ -253,6 +270,8 @@ def wfdb_derived(kind: str, counts: dict) -> dict:
 
 
 STAT_KEYS = {   # WFDB printed statistic -> (python key, scale to %)
+    "bxb_full": {"Q Se": "qrs_se", "Q +P": "qrs_ppv", "V Se": "veb_se", "V +P": "veb_ppv",
+                 "S Se": "sveb_se", "S +P": "sveb_ppv"},
     "bxb_veb": {"Q Se": "qrs_se", "Q +P": "qrs_ppv", "V Se": "veb_se", "V +P": "veb_ppv", "V FPR": "veb_fpr"},
     "bxb_sveb": {"SV Se": "sveb_se", "SV +P": "sveb_ppv", "SV FPR": "sveb_fpr"},
     "rxr": {"CSe": "couplet_se", "C+P": "couplet_ppv", "SSe": "short_se", "S+P": "short_ppv",
@@ -293,10 +312,10 @@ def compare_report(rec: str, kind: str, parsed: dict, py: dict) -> list[dict]:
     """Compare one record's parsed WFDB report with that record's Python result dict (ec57_results*.json)."""
     out: list[dict] = []
     counts, stats = parsed["counts"], parsed["stats"]
-    if kind in ("bxb_veb", "bxb_sveb"):
+    if kind in ("bxb_veb", "bxb_sveb", "bxb_full"):
         bc = py.get("beat_class")
         if bc is None:        # v1: QRS only (all device beats are 'N'); no class matrix
-            if kind == "bxb_veb":
+            if kind in ("bxb_veb", "bxb_full"):
                 d = wfdb_derived(kind, counts)
                 for k in ("QTP", "QFN", "QFP"):
                     out.append(_row(rec, kind, k, py.get(k), d[k]))
@@ -305,13 +324,14 @@ def compare_report(rec: str, kind: str, parsed: dict, py: dict) -> list[dict]:
             d = wfdb_derived(kind, counts)
             for k, v in d.items():
                 out.append(_row(rec, kind, k, bc.get(k), v,
-                                note="" if k in ("QTP", "QFN", "QFP", "VTP", "SVTP")
+                                note="" if kind == "bxb_full" or k in ("QTP", "QFN", "QFP", "VTP", "SVTP")
                                 else "depends on assumed bxb grouping"))
             for name, v in counts.items():
                 pv = python_cell(bc["matrix"], kind, name)
                 if pv is not None:
                     out.append(_row(rec, kind, f"cell {name}", pv, v, primary=False,
-                                    note="condensed cell; grouping assumed"))
+                                    note="bxb.c case 5 grouping" if kind == "bxb_full"
+                                    else "condensed cell; grouping assumed"))
             src = bc
         for wname, pkey in STAT_KEYS[kind].items():
             if wname in stats and pkey in src:
@@ -330,8 +350,8 @@ def compare_report(rec: str, kind: str, parsed: dict, py: dict) -> list[dict]:
                 out.append(_row(rec, kind, wname, None if pv is None else 100 * pv, _num_stat(stats[wname]),
                                 _stat_tol(stats[wname])))
     elif kind == "epicmp":
-        for key, note, prim in (("af", "reference AF = (AFIB or (AFL", True),
-                                ("afib_only", "reference AF = (AFIB only", False)):
+        for key, note, prim in (("af", "reference AF = (AFIB only (epicmp)", True),
+                                ("afib_only", "reference AF = (AFIB only (v1 / v2 results)", False)):
             a = py.get(key)
             if a is None:
                 continue
@@ -400,9 +420,9 @@ def run_record(db: str, rec: str, ann_dir: Path, data_root: Path, tools: dict, c
     return dict(log=log, files=parsed)
 
 
-FILE_KIND = {"bxb.out": "bxb_veb", "sd.out": None, "vruns.out": "rxr_v", "sruns.out": "rxr_s",
+FILE_KIND = {"bxb.out": None, "sd.out": None, "vruns.out": "rxr_v", "sruns.out": "rxr_s",
              "af.out": "epicmp"}
-PARSE_KIND = {"bxb_veb": "bxb_veb", "rxr_v": "rxr", "rxr_s": "rxr", "epicmp": "epicmp"}
+PARSE_KIND = {"bxb_full": "bxb_full", "bxb_veb": "bxb_veb", "rxr_v": "rxr", "rxr_s": "rxr", "epicmp": "epicmp"}
 
 
 def parse_output(name: str, text: str) -> dict:
@@ -429,15 +449,35 @@ def check_record(db: str, rec: str, py: dict, run: dict) -> tuple[list[dict], li
             problems.append(f"{o}: record {rec} not found in report")
             continue
         kind = role or p["kind"]
-        if kind == "bxb_shutdown":
+        if kind in ("bxb_shutdown", "bxb_shutdown_s"):
             pv = py.get("beat_class", py)
-            for k in ("Nx", "Vx", "Fx", "Qx"):
+            for k in ("Nx", "Sx", "Vx", "Fx", "Qx"):
                 if k in p["records"][rec]["counts"] and k in pv:
                     rows.append(_row(rec, kind, k, pv[k], p["records"][rec]["counts"][k], primary=False,
                                      note="shutdown report (bxb -l); Nx column may include Sx"))
             continue
         rows += compare_report(rec, kind, p["records"][rec], py)
     return rows, problems
+
+
+def wfdb_version(tools: dict) -> str:
+    """WFDB library version from the wfdb-config next to bxb ("unknown" if absent)."""
+    cfg = Path(tools["bxb"]).resolve().parent / "wfdb-config"
+    if not cfg.is_file():
+        return "unknown"
+    p = subprocess.run([str(cfg), "--version"], capture_output=True, text=True)
+    return p.stdout.strip() or "unknown"
+
+
+def _rel_tools(tools: dict) -> dict:
+    """Tool paths relative to the repository when they are inside it (no local home path in the outputs)."""
+    out = {}
+    for k, v in tools.items():
+        try:
+            out[k] = Path(v).resolve().relative_to(ROOT).as_posix() if v else v
+        except ValueError:
+            out[k] = v
+    return out
 
 
 def run_sumstats(tools: dict, raw_root: Path) -> dict:
@@ -448,16 +488,17 @@ def run_sumstats(tools: dict, raw_root: Path) -> dict:
     for name in ("bxb.out", "sd.out", "vruns.out", "sruns.out", "af.out"):
         lines, header = [], None
         for f in sorted(raw_root.glob(f"*/*/{name}")):
-            for ln in f.read_text().splitlines():
-                if ln.split()[:1] == ["Record"]:
-                    header = header or ln
-                elif ln.strip():
-                    lines.append(ln)
+            rec = f.parent.name
+            txt = [ln for ln in f.read_text().splitlines() if ln.strip()]
+            first = next((i for i, ln in enumerate(txt) if ln.split()[0] == rec), len(txt))
+            header = header if header is not None else txt[:first]   # title / heading lines, kept once
+            lines += txt[first:]                                      # the record's data line(s)
         if not lines:
             continue
         comb = raw_root / f"combined_{name}"
-        comb.write_text("\n".join(([header] if header else []) + lines) + "\n")
-        p = subprocess.run([tools["sumstats"], str(comb)], capture_output=True, text=True, timeout=600)
+        comb.write_text("\n".join((header or []) + lines) + "\n")
+        p = subprocess.run([tools["sumstats"], comb.name], cwd=raw_root, capture_output=True, text=True,
+                           timeout=600)
         (raw_root / f"sumstats_{name}.txt").write_text(p.stdout + p.stderr)
         out[name] = dict(returncode=p.returncode, file=str((raw_root / f"sumstats_{name}.txt").relative_to(ROOT)))
     return out
@@ -480,6 +521,7 @@ def write_markdown(res: dict, path: Path) -> None:
          "document re-scores the same device annotation files with the WFDB C programs and lists every "
          "difference.\n",
          "## Tools and command lines\n"]
+    L.append(f"WFDB Software Package version: **{res.get('wfdb_version', 'unknown')}**\n")
     for t, p in res["tools"].items():
         L.append(f"* `{t}`: {p or 'not found'}")
     L.append("")
@@ -493,8 +535,8 @@ def write_markdown(res: dict, path: Path) -> None:
           f"* Records: {s['n_records']} attempted, {s['n_compared']} compared, {s['n_with_problems']} with "
           "missing / unparsable tool output",
           f"* Statistics compared: {s['n_rows']} ({s['n_primary']} primary)",
-          f"* **Primary mismatches: {s['n_primary_mismatch']}**; secondary (assumed grouping / AFIB-only / "
-          f"shutdown) mismatches: {s['n_secondary_mismatch']}",
+          f"* **Primary mismatches: {s['n_primary_mismatch']}**; secondary (shutdown report / v1-v2 AFIB-only) "
+          f"mismatches: {s['n_secondary_mismatch']}",
           "",
           "Tolerances: counts exact; printed percentages and durations within half a unit of the last printed "
           "digit (durations at least one sample).\n"]
@@ -516,14 +558,21 @@ def write_markdown(res: dict, path: Path) -> None:
           "|---|---|---|---|---|---|"]
     L += [f"| {r['record']} | {r['report']} | {r['statistic']} | {_fmt(r['python'])} | {_fmt(r['wfdb'])} | "
           f"{_fmt(r['difference'])} |" for r in res["rows"] if r["primary"]]
-    L += ["", "## Assumptions\n",
-          "* WFDB option syntax as in `DEFAULT_COMMANDS` (bxb/rxr `-L FILE1 FILE2`, epicmp `-A FILE`, start "
-          "`-f 5:0`); confirm against the installed man pages.",
-          "* bxb condensed columns: the VEB report groups S with N, Q with F and X with O (EC57 Table A.2 / "
-          "A.2.1). The SVEB-report grouping is assumed; its condensed cells are compared as secondary only. "
-          "Python SVFP excludes Qs (A.3.5.2); a difference in SVFP of exactly Qs points to grouping, not pairing.",
-          "* epicmp is compared with reference AF = (AFIB or (AFL (EC57 2.1, primary) and with (AFIB only "
-          "(secondary), because the WFDB program's treatment of (AFL decides which applies.", ""]
+    L += ["", "## Definitions verified against the WFDB sources (10.7.0)\n",
+          "* Command lines as in `DEFAULT_COMMANDS`, checked against the installed man pages. `-f 5:0` is omitted: "
+          "5 min is the default start, and passing `-f` only makes bxb / rxr print a \"nonstandard comparison\" "
+          "warning. epicmp is run with `-l` (line format).",
+          "* bxb `-L` (app/bxb.c, fflag 5) writes one line per record with 19 matrix cells; primed cells merge the f / "
+          "q algorithm columns into n, the Q reference row into F and X into O. QTP / QFN / QFP / VTP / VFN / VFP / "
+          "STP / SFN / SFP are formed from these cells as bxb.c forms them. The second file is the shutdown report.",
+          "* AAMI classes as bxb `amap()` with SVEB reporting: atrial / nodal / supraventricular escape beats "
+          "(e, j, n) are S (EC57 4.2).",
+          "* Run-by-run statistics come from `ec57.rxr_compare_all`, a line-by-line port of rxr.c: inside AF / AFL "
+          "every N-class beat is an SVEB, V / F / N / Q beats and unreadable segments end runs, and each file is "
+          "mapped with its own AF / VF state.",
+          "* epicmp (default, EC38:2007 behaviour, no `-x`): reference AF = (AFIB only; reference flutter is not AF. "
+          "This is the primary AF result (`af`). The AF-or-AFL result (`af_afl`) is supplementary and has no WFDB "
+          "counterpart.", ""]
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text("\n".join(L))
 
@@ -604,8 +653,9 @@ def main(argv=None) -> int:
     compared = {r["record"] for r in rows}
     res = dict(
         generated=dt.datetime.now().isoformat(timespec="seconds"), version=a.version,
+        wfdb_version=wfdb_version(tools),
         annotation_dir=str(v["ann_dir"].relative_to(ROOT)), python_results=str(v["results"].relative_to(ROOT)),
-        tools=tools, commands={k: display_cmd(k, c) for k, c in commands.items()},
+        tools=_rel_tools(tools), commands={k: display_cmd(k, c) for k, c in commands.items()},
         tool_runs=logs, sumstats=sums, problems=problems, rows=rows,
         summary=dict(n_records=len(recs), n_compared=len(compared), n_with_problems=len(problems),
                      n_rows=len(rows), n_primary=sum(r["primary"] for r in rows),
