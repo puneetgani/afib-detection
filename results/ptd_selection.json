@@ -1,0 +1,4 @@
+{
+ "selection": "best ptd model by mean subject-grouped 5-fold CV accuracy (development subjects only)",
+ "best": "A_ptd_w30_ctx1-3-10"
+}

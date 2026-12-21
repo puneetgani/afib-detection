@@ -21,6 +21,26 @@ accuracy is A_osea_w30_ctx1-3-10 (CV 98.71 % ± 1.24). Its held-out test accurac
 variant A_osea_aug_w30_ctx1-3-10 scored 98.82 % on the test set but only 98.44 % on CV, and was therefore **not** selected.
 Choosing it because of its test score would be tuning on the test set.
 
+> **These results are not regulatory evidence.** The models above were trained on MIT-BIH records, and the
+> MIT-BIH Arrhythmia and NST databases are the ANSI/AAMI EC57 test sets. For the EC57 evaluation see the next
+> section.
+
+## ANSI/AAMI EC57 evaluation (regulatory track)
+
+The EC57 model `E57_ptd*` is trained and tuned on **afdb + ltafdb only**. It is then tested once, as EC57
+requires, on all 44 non-paced MIT-BIH records and the 12 NST records (5-min learning period, per-record
+reporting, gross and average aggregates).
+
+* Report: [`docs/regulatory/EC57_REPORT.md`](docs/regulatory/EC57_REPORT.md) (generated)
+* Disclosures required by EC57: [`docs/regulatory/EC57_DISCLOSURES.md`](docs/regulatory/EC57_DISCLOSURES.md)
+* What is still missing for an FDA submission: [`docs/regulatory/REGULATORY_GAPS.md`](docs/regulatory/REGULATORY_GAPS.md)
+* Code: `src/afib_detect/ec57.py` (EC57 comparisons, tests in `tests/test_ec57.py`), `scripts/train_ec57.py`
+
+```
+# PhysioNet ltafdb 1.0.0 into data/ltafdb (in addition to mitdb, afdb, nstdb)
+PYTHONPATH=src:scripts python scripts/train_ec57.py            # features -> CV -> frozen model -> EC57 test
+```
+
 ## Data and preprocessing
 * Databases: mitdb (48 records, 360 Hz), afdb (23 records with signal, 250 Hz; 00735 and 03665 have no signal),
   nstdb noise records em / ma / bw (360 Hz). Download them into \`data/\` with
@@ -310,6 +330,65 @@ python scripts/final_results.py            # results/final_results.json
 pytest -q
 \`\`\`
 Data directory override: \`--data-dir\` or \`AFIB_DATA_DIR\`. Configuration: \`config.yaml\`.
+
+## Our own beat detector (ptd) and the model retrained on it
+`firmware/beatdet/` contains our own streaming QRS detector and beat classifier in C99 (float32, no malloc, about
+7 KB of RAM at 128 Hz; MIT licence). It is written from the Pan-Tompkins / Hamilton-Tompkins publications, with OSEA
+used as a design reference and as the benchmark (see `firmware/beatdet/README.md`). The same C file is compiled for
+training (ctypes, `src/afib_detect/beatdet.py`, detector `ptd`) and for the MCU, so the model is trained on exactly
+the beats the device will produce. The tunables were chosen on the **training records only**.
+
+QRS detection on the 14 held-out test records (F1 %, 150 ms window, `results/ptd_qrs_test.json`):
+
+| Detector | clean | em 12 dB | em 6 dB | em 0 dB | ma 6 dB | ma 0 dB | bw 0 dB |
+|---|---|---|---|---|---|---|---|
+| **ptd (ours)** | **98.50** | **98.07** | **95.02** | **82.58** | **97.54** | **92.58** | **98.48** |
+| OSEA | 98.39 | 97.42 | 92.73 | 80.35 | 95.85 | 87.14 | 98.31 |
+
+AF models retrained on ptd beats (`scripts/train_ptd.py`): same splits, same noise seeds and same protocol as the
+original models. The model is selected by development-CV accuracy only (`results/ptd_selection.json`):
+
+| Model | CV acc | Test acc | Se | Sp | 12 dB | 6 dB | 0 dB |
+|---|---|---|---|---|---|---|---|
+| **A_ptd_w30_ctx1-3-10 (selected)** | 98.40 ± 1.76 | **98.53** | 99.91 | 96.95 | 97.80 | 95.63 | 83.89 |
+| A_ptd_aug_w30_ctx1-3-10 (not selected: lower CV) | 98.13 ± 1.94 | 99.34 | 99.86 | 98.75 | 99.13 | 98.69 | 96.48 |
+| A_osea_w30_ctx1-3-10 (original selection) | 98.71 ± 1.24 | 97.46 | 99.83 | 94.76 | 96.61 | 94.15 | 80.47 |
+
+The noise columns are the mean of em/ma/bw on the test subjects. The beat-class features (PVC / unknown fractions)
+carry less than 1 % of the model gain. The ptd PVC labels are weak on the paced test records 107/217 (V Se 42 %,
+PPV 23 %), so improve the classifier before relying on the PVC output itself.
+
+```bash
+PYTHONPATH=src python scripts/ptd_eval.py --split test --osea --noise   # detector vs OSEA
+PYTHONPATH=src python scripts/train_ptd.py                              # features + 6 model variants + selection
+PYTHONPATH=src:tests pytest tests/test_beatdet.py
+```
+
+## Streamlit app: best model on the test patients
+`app.py` runs the selected model **A_osea_w30_ctx1-3-10** on any of the 71 patients. Each one is labelled **TEST**
+(14 held-out patients) or **TRAIN · fold k** (57 development patients). The final model was fit on the train patients,
+so their results are in-sample and optimistic, and the app says so. Views:
+* **Patient timeline:** reference rhythm vs model prediction, smoothed P(AF) with the CV-tuned threshold, false
+  positives and false negatives, heart rate, the confusion matrix, and a list of misclassified windows.
+* **ECG player & features:** a 30-s ECG view (ECG-paper grid) that can be scrolled (drag, mouse wheel, slider, or
+  arrow keys) and played at 0.25×–30× through a 10-, 30- or 60-minute segment. It shows the R peaks with their OSEA
+  beat class (N, V, Q), the PhysioNet reference beat annotations, RR intervals in ms, the P-wave and QRS regions
+  the features are computed on, the reference rhythm and model bands, and an RR tachogram. Below the trace, all 26
+  features of the window under the playhead are listed. There is also an R-aligned beat overlay (P-wave
+  coherence/correlation) and a full feature table, with the ±1/±3/±10-window context values and the model gain.
+* **Summary: all patients:** per-patient table and pooled metrics for the test set (checked against the published
+  numbers, plus the NSTDB noise stress test) or for the train set (in-sample).
+* Any patient can also be viewed with NSTDB noise (em, ma or bw at 24, 12, 6 or 0 dB), using the same seed as the
+  stress test.
+
+```bash
+pip install -r requirements.txt          # in .venv; LightGBM on macOS also needs `brew install libomp`
+# PhysioNet data into data/mitdb, data/afdb, data/nstdb (all top-level record files of each database, v1.0.0)
+bash scripts/build_osea.sh               # OSEA beat detector used by the best model
+PYTHONPATH=src python scripts/precompute_app.py   # optional: caches the 14 test patients and checks the test accuracy
+streamlit run app.py
+```
+Predictions are cached in `data/cache/app/` (git-ignored). The first run of an uncached record takes a while.
 
 ## Layout
 \`src/afib_detect/\`: data, qrs, osea, noise, windows, features, metrics, cnn, pipeline, experiment, wfdb_eval, plots, cli.

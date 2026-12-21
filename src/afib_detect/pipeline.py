@@ -84,9 +84,15 @@ def _det_features(sig, beats, types, fs, wins, labels, af_thr, ctx_k):
     return out
 
 
+TYPED_DETECTORS = ("osea", "ptd")   # detectors that also classify beats (adds frac_pvc / frac_unknown features)
+
+
 def _detect(sig, fs, det):
     if det == "xqrs":
         return xqrs_detect(sig, fs), None
+    if det == "ptd":                  # our own detector/classifier (firmware/beatdet), R peaks already localised
+        from .beatdet import ptd_detect
+        return ptd_detect(sig, fs)
     q, t = osea_detect(sig, fs)
     q = refine_peaks(sig, q, fs)
     order = np.argsort(q)
@@ -176,10 +182,10 @@ def save_record_features(res, cache: Path):
 
 # ----------------------------------------------------------------------------- dataset assembly
 class FeatureStore:
-    def __init__(self, cfg):
+    def __init__(self, cfg, subdir: str = "features"):
         self.cfg = cfg
         root = D.data_root(cfg["data_dir"])
-        self.files = sorted((root / "cache" / "features").glob("*.npz"))
+        self.files = sorted((root / "cache" / subdir).glob("*.npz"))
         self.recs = []
         for f in self.files:
             z = np.load(f, allow_pickle=False)

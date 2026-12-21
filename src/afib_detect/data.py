@@ -23,6 +23,10 @@ MITDB_SAME_SUBJECT = {"202": "201"}
 # mitdb paced records (excluded by AAMI convention)
 MITDB_PACED = {"102", "104", "107", "217"}
 BEAT_SYMBOLS = set("NLRBAaJSVrFejnE/fQ?")
+# databases whose .atr file carries the reference beat labels (afdb's .atr has rhythm only)
+ATR_BEAT_DBS = {"mitdb", "nstdb", "ltafdb", "svdb", "incartdb", "ltdb"}
+# signal used per database (default: the first). INCART is 12-lead: lead II is the closest to MIT-BIH's MLII.
+LEAD_INDEX = {"incartdb": 1}
 
 
 def data_root(cfg_root: str | None = None) -> Path:
@@ -37,9 +41,30 @@ def list_records(db: str, root: Path) -> list[str]:
     return recs
 
 
+def _incart_patients(root: Path | None = None) -> dict[str, str]:
+    """INCART record -> patient (75 records from 32 patients, files-patients-diagnoses.txt)."""
+    f = (root or data_root()) / "incartdb" / "files-patients-diagnoses.txt"
+    out, patient = {}, None
+    if f.exists():
+        for line in f.read_text().splitlines():
+            line = line.strip()
+            if line.startswith("patient"):
+                patient = line.split()[1]
+            elif patient and line.startswith("I") and all(t.startswith("I") for t in line.split()):
+                out.update({r: f"p{patient}" for r in line.split()})
+    return out
+
+
+_INCART = {}
+
+
 def subject_id(db: str, rec: str) -> str:
     if db == "mitdb":
         rec = MITDB_SAME_SUBJECT.get(rec, rec)
+    if db == "incartdb":
+        if not _INCART:
+            _INCART.update(_incart_patients())
+        rec = _INCART.get(rec, rec)
     return f"{db}/{rec}"
 
 
@@ -64,10 +89,10 @@ def rhythm_labels(sample: np.ndarray, aux: list[str], n: int) -> np.ndarray:
 def reference_beats(db: str, rec: str, root: Path) -> tuple[np.ndarray, str]:
     """Reference beat locations (original sample units).
 
-    mitdb: beat annotations in .atr. afdb: manually corrected .qrsc where available, else .qrs.
+    mitdb, nstdb, ltafdb: beat annotations in .atr. afdb: manually corrected .qrsc where available, else .qrs.
     """
     base = str(root / db / rec)
-    if db == "mitdb":
+    if db in ATR_BEAT_DBS:
         a = wfdb.rdann(base, "atr")
         m = np.array([s in BEAT_SYMBOLS for s in a.symbol], dtype=bool)
         return a.sample[m], "atr"
@@ -104,7 +129,7 @@ def load_record(db: str, rec: str, root: Path, fs: float = 128, cache: bool = Tr
         return Record(db, rec, float(z["fs_orig"]), fs, z["signal"], z["labels"], z["ref_beats"],
                       z["ref_beats_orig"], str(z["ref_beat_ext"]), int(z["n_orig"]))
     base = str(root / db / rec)
-    sig, fields = wfdb.rdsamp(base, channels=[0])
+    sig, fields = wfdb.rdsamp(base, channels=[LEAD_INDEX.get(db, 0)])
     fs0 = float(fields["fs"])
     x = np.nan_to_num(sig[:, 0])
     n0 = len(x)

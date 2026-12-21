@@ -1,0 +1,45 @@
+== clean (nested CV, all beats of held-out records) ==
+model                        db           N Se    N +P    S Se    S +P    V Se    V +P    F Se    F +P
+v2_frozen_fold_thresholds    all          94.7    94.9    80.0    30.4    82.6    42.2     0.0     nan
+v2_frozen_fold_thresholds    svdb         96.6    96.8    54.0    56.2    88.2    84.0     0.0     nan
+v2_frozen_fold_thresholds    incartdb     96.1    98.3    85.5    29.4    85.3    93.2     0.0     nan
+v2_frozen_fold_thresholds    ltafdb       94.5    94.6    82.0    30.0    79.9    30.5     nan     nan
+v2_frozen_fold_thresholds    ltdb         97.4    98.2    78.3    14.3    86.3    82.4     0.0     nan
+v2_retuned_thresholds        all          98.5    93.5    56.2    61.7    71.3    83.5     0.0     nan
+v2_retuned_thresholds        svdb         99.2    94.0    31.4    77.8    74.9    94.0     0.0     nan
+v2_retuned_thresholds        incartdb     98.1    96.6    75.0    53.3    75.2    97.5     0.0     nan
+v2_retuned_thresholds        ltafdb       98.5    93.2    57.8    61.4    68.7    75.0     nan     nan
+v2_retuned_thresholds        ltdb         99.7    96.4    67.8    55.5    75.0    98.5     0.0     nan
+v3_no_reject                 all          98.7    93.6    64.9    74.5    74.2    87.7     0.0     nan
+v3_no_reject                 svdb         99.1    94.9    40.7    81.7    80.7    93.5     0.0     nan
+v3_no_reject                 incartdb     98.3    96.4    80.2    59.7    74.0    98.5     0.0     nan
+v3_no_reject                 ltafdb       98.6    93.3    66.6    74.4    71.5    81.1     nan     nan
+v3_no_reject                 ltdb         99.7    96.8    69.7    79.5    79.0    98.5     0.0     nan
+v3                           all          98.7    93.6    64.9    74.5    74.2    87.7     0.0     nan
+v3                           svdb         99.1    94.9    40.7    81.7    80.7    93.5     0.0     nan
+v3                           incartdb     98.3    96.4    80.2    59.7    74.0    98.5     0.0     nan
+v3                           ltafdb       98.6    93.3    66.6    74.4    71.5    81.1     nan     nan
+v3                           ltdb         99.7    96.8    69.7    79.5    79.0    98.5     0.0     nan
+== noisy (nested CV, all beats of held-out records) ==
+model                        db           N Se    N +P    S Se    S +P    V Se    V +P    F Se    F +P
+v2_frozen_fold_thresholds    all          93.1    95.1    73.8    25.8    80.6    30.4     0.0     nan
+v2_frozen_fold_thresholds    svdb         96.1    95.7    47.9    53.7    86.0    68.1     0.0     nan
+v2_frozen_fold_thresholds    incartdb     95.0    96.5    76.8    27.9    83.6    80.9     0.0     nan
+v2_frozen_fold_thresholds    ltafdb       92.9    95.0    75.9    25.5    78.5    21.1     nan     nan
+v2_frozen_fold_thresholds    ltdb         95.6    96.6    66.3     9.2    83.2    70.4     0.0     nan
+v2_retuned_thresholds        all          98.2    93.1    49.7    55.1    64.9    73.2     0.0     nan
+v2_retuned_thresholds        svdb         98.9    91.9    26.0    73.8    68.3    91.7     0.0     nan
+v2_retuned_thresholds        incartdb     97.7    93.6    63.0    52.3    69.1    95.2     0.0     nan
+v2_retuned_thresholds        ltafdb       98.1    93.0    51.4    55.0    64.1    62.5     nan     nan
+v2_retuned_thresholds        ltdb         99.2    93.7    50.9    30.4    64.7    96.1     0.0     nan
+v3_no_reject                 all          98.4    93.0    60.2    68.9    67.1    85.5     0.0     nan
+v3_no_reject                 svdb         98.9    92.7    35.3    78.2    73.5    93.9     0.0     nan
+v3_no_reject                 incartdb     97.9    93.4    71.4    56.9    68.7    98.8     0.0     nan
+v3_no_reject                 ltafdb       98.4    93.0    62.2    69.1    65.5    78.3     nan     nan
+v3_no_reject                 ltdb         99.2    93.9    55.2    42.7    68.7    97.8     0.0     nan
+v3                           all          98.4    93.0    60.2    68.9    67.1    85.5     0.0     nan
+v3                           svdb         98.9    92.7    35.3    78.2    73.5    93.9     0.0     nan
+v3                           incartdb     97.9    93.4    71.4    56.9    68.7    98.8     0.0     nan
+v3                           ltafdb       98.4    93.0    62.2    69.1    65.5    78.3     nan     nan
+v3                           ltdb         99.2    93.9    55.2    42.7    68.7    97.8     0.0     nan
+thresholds {'V': 0.94, 'S': 0.96, 'F': 2.0, 'Q': 2.0}  F enabled: False

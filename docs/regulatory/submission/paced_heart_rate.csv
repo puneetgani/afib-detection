@@ -1,0 +1,5 @@
+Record,Mean ref HR (bpm),RMS error (bpm),RMS error (% of mean ref HR),Measurements,Ref measurements,Device missing
+102,72.5035,0.0284,0.0391,51,51,0
+104,74.1161,0.3062,0.4131,51,51,0
+107,71.0077,0.4102,0.5776,51,51,0
+217,73.4018,0.9504,1.2948,51,51,0

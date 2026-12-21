@@ -26,3 +26,7 @@ dl_*.done
 apt.done
 .env
 .env.*
+.playwright-mcp/
+
+# licensed standards documents (single-user licence, do not commit)
+*EC57*.pdf
